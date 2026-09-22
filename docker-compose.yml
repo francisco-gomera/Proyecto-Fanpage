@@ -23,7 +23,7 @@ services:
       timeout: 5s
       retries: 10
   object-storage:
-    image: localstack/localstack:latest
+    image: localstack/localstack:4.4.0
     environment:
       SERVICES: s3
       AWS_DEFAULT_REGION: us-east-1
@@ -43,7 +43,14 @@ services:
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
       AWS_DEFAULT_REGION: us-east-1
-    command: ['--endpoint-url=http://object-storage:4566', 's3api', 'create-bucket', '--bucket', 'fanpage-media']
+    command:
+      [
+        '--endpoint-url=http://object-storage:4566',
+        's3api',
+        'create-bucket',
+        '--bucket',
+        'fanpage-media',
+      ]
 volumes:
   postgres_data:
   redis_data:

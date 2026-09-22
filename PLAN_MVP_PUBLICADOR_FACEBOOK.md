@@ -50,22 +50,22 @@ Separar la cuenta de la aplicación (`User`) de la conexión externa (`MetaConne
 
 ## 3. Stack definitivo
 
-| Capa | Tecnología |
-|---|---|
-| Monorepo | pnpm workspaces + Turborepo |
-| Frontend | Next.js, React, TypeScript, Tailwind CSS, shadcn/ui |
-| API | Node.js, TypeScript, NestJS |
-| ORM | Prisma |
-| Base de datos | PostgreSQL |
-| Colas | BullMQ |
-| Broker | Redis persistente |
-| Objetos | Cloudflare R2 o AWS S3, mediante API compatible S3 |
-| Integración Meta | Facebook Login for Business + Graph API |
-| Validación | Zod en paquetes compartidos y DTO/ValidationPipe en NestJS |
-| Pruebas | Vitest o Jest, Supertest y Playwright |
-| Frontend hosting | Vercel |
-| Backend y worker | Railway o Render como servicios separados |
-| Observabilidad | logs JSON, Sentry opcional y métricas de colas |
+| Capa             | Tecnología                                                 |
+| ---------------- | ---------------------------------------------------------- |
+| Monorepo         | pnpm workspaces + Turborepo                                |
+| Frontend         | Next.js, React, TypeScript, Tailwind CSS, shadcn/ui        |
+| API              | Node.js, TypeScript, NestJS                                |
+| ORM              | Prisma                                                     |
+| Base de datos    | PostgreSQL                                                 |
+| Colas            | BullMQ                                                     |
+| Broker           | Redis persistente                                          |
+| Objetos          | Cloudflare R2 o AWS S3, mediante API compatible S3         |
+| Integración Meta | Facebook Login for Business + Graph API                    |
+| Validación       | Zod en paquetes compartidos y DTO/ValidationPipe en NestJS |
+| Pruebas          | Vitest o Jest, Supertest y Playwright                      |
+| Frontend hosting | Vercel                                                     |
+| Backend y worker | Railway o Render como servicios separados                  |
+| Observabilidad   | logs JSON, Sentry opcional y métricas de colas             |
 
 Usar una sola herramienta por responsabilidad y evitar mezclar librerías equivalentes sin necesidad.
 
@@ -1197,4 +1197,4 @@ Estas referencias son puntos de entrada. El agente debe confirmar sus detalles y
 - [x] Fase 9 parcial: ownership, CORS/origin, Helmet, rate limit, auditoría, logs de worker, estados accionables, callback de eliminación y unit tests. Métricas/alertas del proveedor y E2E con infraestructura siguen pendientes.
 - [ ] Fase 10: requiere cuentas de hosting, secretos, dominio, revisión legal, Meta App Review y Page controlada.
 
-Verificaciones locales completadas: Prisma schema/generate, lint, typecheck por paquete, 10 unit tests y builds de API, worker y Next.js. Consultar `docs/deployment.md` y `docs/runbook.md` para los pasos externos.
+Verificaciones locales completadas: Prisma schema/generate y migración sobre PostgreSQL 17, Redis (`PONG`), bucket S3 en LocalStack, health checks de API, arranque del worker, lint, typecheck por paquete, 10 unit tests y builds de API, worker y Next.js. Consultar `docs/deployment.md` y `docs/runbook.md` para los pasos externos.
