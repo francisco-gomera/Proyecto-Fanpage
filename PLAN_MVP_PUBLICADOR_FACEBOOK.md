@@ -1198,3 +1198,14 @@ Estas referencias son puntos de entrada. El agente debe confirmar sus detalles y
 - [ ] Fase 10: requiere cuentas de hosting, secretos, dominio, revisión legal, Meta App Review y Page controlada.
 
 Verificaciones locales completadas: Prisma schema/generate y migración sobre PostgreSQL 17, Redis (`PONG`), bucket S3 en LocalStack, health checks de API, arranque del worker, lint, typecheck por paquete, 10 unit tests y builds de API, worker y Next.js. Consultar `docs/deployment.md` y `docs/runbook.md` para los pasos externos.
+
+### Actualización de registro Facebook y resincronización (2026-09-22)
+
+- [x] Identidad federada separada en `AuthIdentity`, con backfill transaccional y protección ante identidades Meta duplicadas.
+- [x] OAuth distingue alta/login de reconexión; la reconexión autenticada valida que no cambie la identidad Meta.
+- [x] Estados independientes de selección (`AVAILABLE`, `SELECTED`, `DISABLED`) y acceso (`ACTIVE`, `ACCESS_LOST`, `TOKEN_ERROR`).
+- [x] Sincronización paginada, lock durable por conexión, historial `PageSyncRun`, recuperación de Pages y marcado seguro de ausentes solo tras completar el listado remoto.
+- [x] Onboarding de selección, administración de Pages, reconexión y composer restringido a Pages seleccionadas y activas.
+- [x] DTO público sin material de tokens y worker protegido contra publicación en Pages no publicables.
+- [x] Migración validada con fixture de datos del esquema anterior.
+- [ ] Verificación E2E con una cuenta Meta y Pages reales; sigue dependiendo de credenciales, permisos aprobados y App Review.

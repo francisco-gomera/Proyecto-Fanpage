@@ -30,3 +30,9 @@ pnpm build
 ```
 
 La integración real con Meta necesita una app, credenciales, permisos aprobados y una Page controlada. Consulta [docs/meta-integration.md](docs/meta-integration.md).
+
+## Acceso, onboarding y Pages
+
+Facebook se usa como identidad federada: una cuenta interna queda vinculada por el `providerUserId` de Meta, nunca por coincidencia de email. El primer acceso sincroniza todas las Pages administrables y dirige a `/onboarding/pages`, donde debe seleccionarse al menos una Page publicable. Solo las Pages `SELECTED` y con acceso `ACTIVE` aparecen en el composer.
+
+Desde `/pages` se puede resincronizar el inventario completo, activar o desactivar Pages y recuperar Pages que vuelven a estar disponibles. Una Page ausente en una sincronización completa conserva su historial y selección, pero queda en `ACCESS_LOST`. La reconexión de Facebook es una operación autenticada y no puede cambiar la identidad Meta asociada a la sesión.

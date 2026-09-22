@@ -84,19 +84,42 @@ export class MetaGraphClient {
     });
   }
   getProfile(token: string) {
-    return this.request<{ id: string; name?: string; email?: string }>('me?fields=id,name,email', {
-      token,
-    });
-  }
-  listManagedPages(token: string) {
     return this.request<{
+      id: string;
+      name?: string;
+      email?: string;
+      picture?: { data?: { url?: string } };
+    }>('me?fields=id,name,email,picture', { token });
+  }
+  async listManagedPages(token: string) {
+    type Page = {
+      id: string;
+      name: string;
+      access_token: string;
+      tasks?: string[];
+      picture?: { data?: { url?: string } };
+    };
+    type PageResponse = {
       data: Array<{
-        id: string;
-        name: string;
-        access_token: string;
-        tasks?: string[];
-        picture?: { data?: { url?: string } };
+        id: Page['id'];
+        name: Page['name'];
+        access_token: Page['access_token'];
+        tasks?: Page['tasks'];
+        picture?: Page['picture'];
       }>;
-    }>('me/accounts?fields=id,name,access_token,tasks,picture', { token });
+      paging?: { cursors?: { after?: string }; next?: string };
+    };
+    const pages: Page[] = [];
+    const seenCursors = new Set<string>();
+    let path = 'me/accounts?fields=id,name,access_token,tasks,picture&limit=100';
+    while (path) {
+      const response: PageResponse = await this.request<PageResponse>(path, { token });
+      pages.push(...response.data);
+      const after: string | undefined = response.paging?.cursors?.after;
+      if (!response.paging?.next || !after || seenCursors.has(after)) break;
+      seenCursors.add(after);
+      path = `me/accounts?fields=id,name,access_token,tasks,picture&limit=100&after=${encodeURIComponent(after)}`;
+    }
+    return pages;
   }
 }

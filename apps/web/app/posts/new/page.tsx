@@ -2,9 +2,9 @@
 import { useEffect, useState } from 'react';
 import { AppShell } from '../../../components/app-shell';
 import { api, uploadDirect } from '../../../lib/api';
-type Page = { id: string; name: string; status: string };
+import type { SafeFacebookPageDto } from '@fanpage/contracts';
 export default function Composer() {
-  const [pages, setPages] = useState<Page[]>([]);
+  const [pages, setPages] = useState<SafeFacebookPageDto[]>([]);
   const [page, setPage] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState('');
@@ -15,10 +15,13 @@ export default function Composer() {
   const [timezone, setTimezone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [status, setStatus] = useState('');
   useEffect(() => {
-    api<Page[]>('/facebook/pages')
+    api<SafeFacebookPageDto[]>('/facebook/pages')
       .then((x) => {
-        setPages(x.filter((p) => p.status === 'ACTIVE'));
-        setPage(x[0]?.id ?? '');
+        const selected = x.filter(
+          (item) => item.selectionStatus === 'SELECTED' && item.accessStatus === 'ACTIVE',
+        );
+        setPages(selected);
+        setPage(selected[0]?.id ?? '');
       })
       .catch((e) => setStatus(e.message));
   }, []);

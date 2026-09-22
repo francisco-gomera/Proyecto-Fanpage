@@ -52,6 +52,15 @@ export class Processors {
     if (locked.count !== 1) return;
     const a = await this.attempt(post.id, 'PUBLISH_MEDIA');
     try {
+      if (
+        post.facebookPage.selectionStatus !== 'SELECTED' ||
+        post.facebookPage.accessStatus !== 'ACTIVE'
+      ) {
+        throw Object.assign(
+          new Error('La Page ya no esta seleccionada o perdio el acceso de Meta.'),
+          { code: 'PAGE_NOT_PUBLISHABLE', retryable: false },
+        );
+      }
       const token = this.vault.decrypt({
         ciphertext: post.facebookPage.pageTokenCiphertext,
         iv: post.facebookPage.pageTokenIv,
@@ -222,17 +231,21 @@ export class Processors {
     error: unknown,
   ) {
     const message = error instanceof Error ? error.message : 'Unknown provider error';
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String(error.code).slice(0, 100)
+        : 'META_ERROR';
     await this.db.$transaction([
       this.db.scheduledPost.update({
         where: { id: postId },
-        data: { status, lastErrorCode: 'META_ERROR', lastErrorMessage: message.slice(0, 500) },
+        data: { status, lastErrorCode: code, lastErrorMessage: message.slice(0, 500) },
       }),
       this.db.publicationAttempt.update({
         where: { id: attemptId },
         data: {
           status: 'FAILED',
           finishedAt: new Date(),
-          errorCode: 'META_ERROR',
+          errorCode: code,
           errorMessage: message.slice(0, 500),
         },
       }),

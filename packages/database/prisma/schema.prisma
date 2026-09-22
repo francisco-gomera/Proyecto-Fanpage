@@ -19,10 +19,40 @@ enum MetaConnectionStatus {
   ERROR
 }
 
-enum FacebookPageStatus {
+enum AuthProvider {
+  FACEBOOK
+  GOOGLE
+  EMAIL
+}
+
+enum MetaAuthIntent {
+  SIGNUP_OR_LOGIN
+  REAUTHORIZE
+}
+
+enum PageSelectionStatus {
+  AVAILABLE
+  SELECTED
+  DISABLED
+}
+
+enum PageAccessStatus {
   ACTIVE
-  DISCONNECTED
-  PERMISSION_ERROR
+  ACCESS_LOST
+  TOKEN_ERROR
+}
+
+enum PageSyncStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum PageSyncTrigger {
+  ONBOARDING
+  MANUAL
+  REAUTHORIZE
+  SYSTEM
 }
 
 enum MediaType {
@@ -67,15 +97,31 @@ enum AttemptStatus {
 }
 
 model User {
-  id              String            @id @default(cuid())
-  email           String?           @unique
-  displayName     String?
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
-  memberships     WorkspaceMember[]
-  metaConnections MetaConnection[]
-  sessions        Session[]
-  auditEvents     AuditEvent[]
+  id                    String            @id @default(cuid())
+  email                 String?           @unique
+  displayName           String?
+  pictureUrl            String?
+  onboardingCompletedAt DateTime?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  authIdentities        AuthIdentity[]
+  memberships           WorkspaceMember[]
+  metaConnections       MetaConnection[]
+  sessions              Session[]
+  auditEvents           AuditEvent[]
+}
+
+model AuthIdentity {
+  id             String       @id @default(cuid())
+  userId         String
+  provider       AuthProvider
+  providerUserId String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerUserId])
+  @@index([userId])
 }
 
 model Session {
@@ -91,11 +137,13 @@ model Session {
 }
 
 model OAuthState {
-  id                     String   @id @default(cuid())
-  stateHash              String   @unique
+  id                     String         @id @default(cuid())
+  stateHash              String         @unique
   codeVerifierCiphertext String?
+  intent                 MetaAuthIntent @default(SIGNUP_OR_LOGIN)
+  userId                 String?
   expiresAt              DateTime
-  createdAt              DateTime @default(now())
+  createdAt              DateTime       @default(now())
 
   @@index([expiresAt])
 }
@@ -149,35 +197,59 @@ model MetaConnection {
   updatedAt            DateTime             @updatedAt
   user                 User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   pages                FacebookPage[]
+  syncRuns             PageSyncRun[]
 
   @@unique([userId, metaUserId])
   @@index([status])
 }
 
 model FacebookPage {
-  id                   String             @id @default(cuid())
+  id                   String              @id @default(cuid())
   workspaceId          String
   metaConnectionId     String
   facebookPageId       String
   name                 String
   pictureUrl           String?
-  status               FacebookPageStatus @default(ACTIVE)
+  selectionStatus      PageSelectionStatus @default(AVAILABLE)
+  accessStatus         PageAccessStatus    @default(ACTIVE)
   grantedTasks         String[]
   pageTokenCiphertext  String
   pageTokenIv          String
   pageTokenAuthTag     String
-  encryptionKeyVersion Int                @default(1)
+  encryptionKeyVersion Int                 @default(1)
   tokenExpiresAt       DateTime?
+  selectedAt           DateTime?
+  lastSeenAt           DateTime?
   lastSyncedAt         DateTime?
-  createdAt            DateTime           @default(now())
-  updatedAt            DateTime           @updatedAt
-  workspace            Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  metaConnection       MetaConnection     @relation(fields: [metaConnectionId], references: [id], onDelete: Cascade)
+  accessLostAt         DateTime?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  workspace            Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  metaConnection       MetaConnection      @relation(fields: [metaConnectionId], references: [id], onDelete: Cascade)
   posts                ScheduledPost[]
 
-  @@unique([workspaceId, facebookPageId])
-  @@index([metaConnectionId])
-  @@index([status])
+  @@unique([metaConnectionId, facebookPageId])
+  @@index([workspaceId, selectionStatus, accessStatus])
+  @@index([metaConnectionId, lastSeenAt])
+}
+
+model PageSyncRun {
+  id               String          @id @default(cuid())
+  metaConnectionId String
+  trigger          PageSyncTrigger
+  status           PageSyncStatus  @default(RUNNING)
+  discoveredCount  Int             @default(0)
+  addedCount       Int             @default(0)
+  updatedCount     Int             @default(0)
+  accessLostCount  Int             @default(0)
+  restoredCount    Int             @default(0)
+  errorCode        String?
+  errorMessage     String?
+  startedAt        DateTime        @default(now())
+  completedAt      DateTime?
+  metaConnection   MetaConnection  @relation(fields: [metaConnectionId], references: [id], onDelete: Cascade)
+
+  @@index([metaConnectionId, startedAt])
 }
 
 model MediaAsset {

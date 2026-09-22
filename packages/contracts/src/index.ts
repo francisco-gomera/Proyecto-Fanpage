@@ -51,6 +51,42 @@ export const postListQuerySchema = z.object({
 export type CreatePostInput = z.infer<typeof createPostSchema>;
 export type PresignMediaInput = z.infer<typeof presignMediaSchema>;
 
+export const metaAuthIntents = ['SIGNUP_OR_LOGIN', 'REAUTHORIZE'] as const;
+export const pageSelectionStatuses = ['AVAILABLE', 'SELECTED', 'DISABLED'] as const;
+export const pageAccessStatuses = ['ACTIVE', 'ACCESS_LOST', 'TOKEN_ERROR'] as const;
+export const startMetaAuthSchema = z.object({
+  intent: z.enum(metaAuthIntents).default('SIGNUP_OR_LOGIN'),
+});
+export const selectPagesSchema = z.object({
+  pageIds: z
+    .array(z.string().min(1))
+    .min(1)
+    .refine((ids) => new Set(ids).size === ids.length, 'Duplicate Page IDs'),
+});
+export const pageSelectionSchema = z.object({ selected: z.boolean() });
+
+export type MetaAuthIntent = (typeof metaAuthIntents)[number];
+export type SafeFacebookPageDto = {
+  id: string;
+  facebookPageId: string;
+  name: string;
+  pictureUrl: string | null;
+  selectionStatus: (typeof pageSelectionStatuses)[number];
+  accessStatus: (typeof pageAccessStatuses)[number];
+  canPublish: boolean;
+  canComment: boolean;
+  selectedAt: string | null;
+  lastSeenAt: string | null;
+  lastSyncedAt: string | null;
+};
+
+const publishTasks = new Set(['CREATE_CONTENT', 'MANAGE', 'ADMINISTER']);
+const commentTasks = new Set(['MODERATE', 'MANAGE', 'ADMINISTER']);
+export const canPublishToPage = (tasks: readonly string[]) =>
+  tasks.some((task) => publishTasks.has(task));
+export const canCommentAsPage = (tasks: readonly string[]) =>
+  tasks.some((task) => commentTasks.has(task));
+
 export type PublishMediaJobV1 = { version: 1; postId: string; revision: number };
 export type MetaApiError = {
   category: 'AUTH' | 'PERMISSION' | 'RATE_LIMIT' | 'VALIDATION' | 'TRANSIENT' | 'UNKNOWN';

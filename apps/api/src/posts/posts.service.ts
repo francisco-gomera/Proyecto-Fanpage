@@ -20,7 +20,15 @@ export class PostsService {
     private readonly scheduling: SchedulingService,
   ) {}
   private include = {
-    facebookPage: { select: { id: true, name: true, pictureUrl: true, status: true } },
+    facebookPage: {
+      select: {
+        id: true,
+        name: true,
+        pictureUrl: true,
+        selectionStatus: true,
+        accessStatus: true,
+      },
+    },
     mediaAsset: {
       select: { id: true, type: true, status: true, originalName: true, mimeType: true },
     },
@@ -28,7 +36,14 @@ export class PostsService {
   };
   private async dependencies(workspaceId: string, pageId: string, mediaId: string) {
     const [page, media] = await Promise.all([
-      this.prisma.facebookPage.findFirst({ where: { id: pageId, workspaceId, status: 'ACTIVE' } }),
+      this.prisma.facebookPage.findFirst({
+        where: {
+          id: pageId,
+          workspaceId,
+          selectionStatus: 'SELECTED',
+          accessStatus: 'ACTIVE',
+        },
+      }),
       this.prisma.mediaAsset.findFirst({
         where: { id: mediaId, workspaceId, status: 'VALIDATED' },
       }),

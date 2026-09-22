@@ -32,6 +32,29 @@ Fuentes oficiales: [Pages API](https://developers.facebook.com/documentation/pag
 - Los tokens de usuario y Page usan AES-256-GCM con nonce aleatorio y versión de clave.
 - El comentario nunca usa el User Access Token.
 - Las respuestas persistidas son mínimas y no contienen tokens ni URLs firmadas.
+- La identidad de acceso vive en `AuthIdentity(provider, providerUserId)`. El email de Meta es un atributo de perfil y no se usa para fusionar usuarios.
+- El mismo callback procesa dos intenciones persistidas en `OAuthState`: `SIGNUP_OR_LOGIN` y `REAUTHORIZE`. La segunda exige sesión y que el identificador Meta coincida con la identidad ya vinculada.
+- `/me/accounts` se consume con paginación por cursor hasta agotar `paging.next`. Los cambios se aplican solo después de completar todas las páginas remotas.
+- Una sincronización conserva `selectionStatus`, reactiva Pages recuperadas y marca como `ACCESS_LOST` las ausentes sin borrar historial ni tokens cifrados.
+- Un índice único parcial sobre `PageSyncRun` impide dos sincronizaciones `RUNNING` para la misma conexión; los locks abandonados caducan después de 15 minutos.
+
+## Flujo de identidad y Pages
+
+```text
+Login / reconexión
+  -> OAuthState de un solo uso + cookie HttpOnly
+  -> callback server-to-server
+  -> debug_token (app, usuario, vigencia, scopes)
+  -> AuthIdentity / MetaConnection
+  -> sincronización paginada de Pages
+  -> onboarding (cuenta nueva) o panel (cuenta existente)
+```
+
+Los DTO enviados al navegador excluyen User Access Tokens y Page Access Tokens. Exponen únicamente identidad de la Page, estado de selección/acceso, capacidades derivadas y fechas operativas.
+
+### Recuperación de acceso
+
+Ante token vencido o revocado, la conexión queda en `ERROR` y las Pages en `TOKEN_ERROR`. El usuario inicia `POST /v1/facebook/reconnect/start`; una reconexión válida actualiza los tokens cifrados y ejecuta una sincronización completa. Si una Page dejó de aparecer, se muestra como `ACCESS_LOST`; si reaparece, vuelve a `ACTIVE` sin perder su selección previa.
 
 ## Prueba real obligatoria
 

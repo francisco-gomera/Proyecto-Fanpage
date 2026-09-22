@@ -12,8 +12,12 @@ export default function Settings() {
   }, []);
   async function disconnect() {
     if (!confirm('¿Desconectar Facebook? El historial se conservará.')) return;
-    await api('/meta/connection', { method: 'DELETE' });
+    await api('/facebook/connection', { method: 'DELETE' });
     location.href = '/login';
+  }
+  async function reconnect() {
+    const result = await api<{ url: string }>('/facebook/reconnect/start', { method: 'POST' });
+    location.href = result.url;
   }
   return (
     <AppShell>
@@ -36,9 +40,9 @@ export default function Settings() {
             : '—'}
         </p>
         <div className="actions" style={{ marginTop: 22 }}>
-          <a className="btn" href="/login">
-            Reconectar
-          </a>
+          <button className="btn" onClick={reconnect}>
+            Actualizar acceso en Facebook
+          </button>
           {data?.connection && (
             <button className="btn danger" onClick={disconnect}>
               Desconectar

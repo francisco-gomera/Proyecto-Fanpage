@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -14,6 +15,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { startMetaAuthSchema } from '@fanpage/contracts';
 import { AuthService } from './auth.service';
 import { AuthGuard, type AuthRequest } from '../common/auth.guard';
 import { PrismaService } from '../common/prisma.module';
@@ -25,23 +27,36 @@ export class AuthController {
     private readonly prisma: PrismaService,
     @Inject(OBJECT_STORAGE) private readonly storage: ObjectStoragePort,
   ) {}
-  @Post('auth/meta/start') async start(@Res({ passthrough: true }) response: Response) {
-    const result = await this.auth.start();
-    response.cookie('oauth_state', result.state, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 600000,
-      path: '/v1/auth/meta/callback',
-    });
-    return { url: result.url };
+  @Post('auth/meta/start')
+  async start(@Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+    const { intent } = startMetaAuthSchema.parse(body ?? {});
+    if (intent !== 'SIGNUP_OR_LOGIN') throw new UnauthorizedException();
+    const result = await this.auth.start(intent);
+    this.setOAuthCookie(response, result.state);
+    return result;
+  }
+  @UseGuards(AuthGuard)
+  @Post('facebook/reconnect/start')
+  async reconnectStart(
+    @Req() request: AuthRequest,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.auth.start('REAUTHORIZE', request.auth.userId);
+    this.setOAuthCookie(response, result.state);
+    return result;
   }
   @Get('auth/meta/callback') async callback(
-    @Query('code') code: string,
-    @Query('state') state: string,
+    @Query('code') code: string | undefined,
+    @Query('state') state: string | undefined,
+    @Query('error') oauthError: string | undefined,
     @Req() request: Request,
     @Res() response: Response,
   ) {
+    if (oauthError || !code || !state)
+      throw new BadRequestException({
+        code: 'META_LOGIN_CANCELLED',
+        message: 'La autorizacion de Facebook fue cancelada o no se completo.',
+      });
     const result = await this.auth.callback(code, state, request.cookies?.oauth_state);
     response.clearCookie('oauth_state', { path: '/v1/auth/meta/callback' });
     response.cookie('session', result.sessionToken, {
@@ -51,7 +66,7 @@ export class AuthController {
       maxAge: Number(process.env.SESSION_TTL_SECONDS ?? 604800) * 1000,
       path: '/',
     });
-    response.redirect(`${process.env.WEB_URL}/pages`);
+    response.redirect(`${process.env.WEB_URL}${result.nextPath}`);
   }
   @Post('auth/logout') async logout(
     @Req() request: Request,
@@ -68,6 +83,8 @@ export class AuthController {
         id: true,
         email: true,
         displayName: true,
+        pictureUrl: true,
+        onboardingCompletedAt: true,
         memberships: { select: { workspaceId: true, role: true } },
       },
     });
@@ -131,5 +148,15 @@ export class AuthController {
     });
     if (!request) throw new NotFoundException();
     return request;
+  }
+
+  private setOAuthCookie(response: Response, state: string) {
+    response.cookie('oauth_state', state, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 600000,
+      path: '/v1/auth/meta/callback',
+    });
   }
 }
