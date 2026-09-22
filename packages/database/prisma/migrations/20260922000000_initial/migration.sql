@@ -12,6 +12,8 @@ CREATE TABLE "Session" ("id" TEXT PRIMARY KEY, "userId" TEXT NOT NULL REFERENCES
 CREATE UNIQUE INDEX "Session_tokenHash_key" ON "Session"("tokenHash"); CREATE INDEX "Session_userId_idx" ON "Session"("userId"); CREATE INDEX "Session_expiresAt_idx" ON "Session"("expiresAt");
 CREATE TABLE "OAuthState" ("id" TEXT PRIMARY KEY, "stateHash" TEXT NOT NULL, "codeVerifierCiphertext" TEXT, "expiresAt" TIMESTAMP(3) NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE UNIQUE INDEX "OAuthState_stateHash_key" ON "OAuthState"("stateHash"); CREATE INDEX "OAuthState_expiresAt_idx" ON "OAuthState"("expiresAt");
+CREATE TABLE "DataDeletionRequest" ("id" TEXT PRIMARY KEY, "confirmationCode" TEXT NOT NULL, "metaUserIdHash" TEXT NOT NULL, "status" TEXT NOT NULL DEFAULT 'COMPLETED', "requestedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "completedAt" TIMESTAMP(3));
+CREATE UNIQUE INDEX "DataDeletionRequest_confirmationCode_key" ON "DataDeletionRequest"("confirmationCode");
 CREATE TABLE "Workspace" ("id" TEXT PRIMARY KEY, "name" TEXT NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" TIMESTAMP(3) NOT NULL);
 CREATE TABLE "WorkspaceMember" ("id" TEXT PRIMARY KEY, "workspaceId" TEXT NOT NULL REFERENCES "Workspace"("id") ON DELETE CASCADE, "userId" TEXT NOT NULL REFERENCES "User"("id") ON DELETE CASCADE, "role" "WorkspaceRole" NOT NULL DEFAULT 'OWNER', "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE UNIQUE INDEX "WorkspaceMember_workspaceId_userId_key" ON "WorkspaceMember"("workspaceId","userId"); CREATE INDEX "WorkspaceMember_userId_idx" ON "WorkspaceMember"("userId");

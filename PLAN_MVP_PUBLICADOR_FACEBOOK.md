@@ -1181,3 +1181,20 @@ El MVP solo se considera terminado cuando:
 - Referencia de permisos: <https://developers.facebook.com/docs/permissions/>
 
 Estas referencias son puntos de entrada. El agente debe confirmar sus detalles y la versión vigente en la fecha de implementación.
+
+---
+
+## 28. Estado de ejecución (2026-09-22)
+
+- [x] Fase 0 documentada en `docs/meta-integration.md`. La consulta oficial devolvió HTTP 429; versión, límites y endpoints reales quedan `MANUAL_VERIFICATION_REQUIRED` y no se inventaron.
+- [x] Fase 1: monorepo pnpm/Turborepo, CI, TypeScript strict, Docker Compose con PostgreSQL/Redis/LocalStack y configuración validada.
+- [x] Fase 2: esquema Prisma, migración inicial, sesión propia y guard de workspace.
+- [x] Fase 3 (código): OAuth con state de un solo uso, validación de app/scopes, AES-256-GCM versionado, sync persistente de Pages y UI. Prueba con Meta real pendiente.
+- [x] Fase 4 (código): puerto S3, presign directo, HEAD/validación, uploader y preview. Prueba con bucket desplegado pendiente.
+- [x] Fase 5: CRUD, filtros/cursor, composer, calendario/lista, historial y zona IANA.
+- [x] Fase 6 (código): BullMQ, IDs deterministas, revisiones, lock lógico, estados, intentos y reconciliador. Prueba de reinicio con servicios reales pendiente.
+- [x] Fases 7 y 8 (adaptadores): foto, video, polling y comentario separado con Page Access Token. Aceptación real pendiente de credenciales/Page.
+- [x] Fase 9 parcial: ownership, CORS/origin, Helmet, rate limit, auditoría, logs de worker, estados accionables, callback de eliminación y unit tests. Métricas/alertas del proveedor y E2E con infraestructura siguen pendientes.
+- [ ] Fase 10: requiere cuentas de hosting, secretos, dominio, revisión legal, Meta App Review y Page controlada.
+
+Verificaciones locales completadas: Prisma schema/generate, lint, typecheck por paquete, 10 unit tests y builds de API, worker y Next.js. Consultar `docs/deployment.md` y `docs/runbook.md` para los pasos externos.

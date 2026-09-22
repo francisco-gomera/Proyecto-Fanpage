@@ -11,7 +11,13 @@ export class AuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<AuthRequest>();
     const token = request.cookies?.session as string | undefined;
     if (!token) throw new UnauthorizedException();
-    const session = await this.prisma.session.findFirst({ where: { tokenHash: createHash('sha256').update(token).digest('hex'), expiresAt: { gt: new Date() } }, include: { user: { include: { memberships: { take: 1 } } } } });
+    const session = await this.prisma.session.findFirst({
+      where: {
+        tokenHash: createHash('sha256').update(token).digest('hex'),
+        expiresAt: { gt: new Date() },
+      },
+      include: { user: { include: { memberships: { take: 1 } } } },
+    });
     const membership = session?.user.memberships[0];
     if (!session || !membership) throw new UnauthorizedException();
     request.auth = { userId: session.userId, workspaceId: membership.workspaceId };

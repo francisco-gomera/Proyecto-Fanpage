@@ -1,0 +1,114 @@
+import { createHmac } from 'node:crypto';
+export type PublishedObject = {
+  objectId: string;
+  postId?: string;
+  providerRequestId?: string;
+  processingRequired: boolean;
+};
+export type VideoProcessingStatus = 'PROCESSING' | 'READY' | 'ERROR';
+export interface FacebookPublisher {
+  publishPhoto(input: {
+    pageId: string;
+    token: string;
+    mediaUrl: string;
+    message: string;
+  }): Promise<PublishedObject>;
+  publishVideo(input: {
+    pageId: string;
+    token: string;
+    mediaUrl: string;
+    message: string;
+  }): Promise<PublishedObject>;
+  getVideoStatus(input: { objectId: string; token: string }): Promise<VideoProcessingStatus>;
+  publishPageComment(input: {
+    objectId: string;
+    token: string;
+    message: string;
+  }): Promise<{ commentId: string }>;
+  getPermalink(input: { objectId: string; token: string }): Promise<string | null>;
+}
+export class MetaFacebookPublisher implements FacebookPublisher {
+  private get base() {
+    return `https://graph.facebook.com/${process.env.META_GRAPH_API_VERSION}`;
+  }
+  private proof(t: string) {
+    return createHmac('sha256', process.env.META_APP_SECRET!).update(t).digest('hex');
+  }
+  private async call<T>(
+    path: string,
+    token: string,
+    method = 'GET',
+    body?: Record<string, string>,
+  ): Promise<T> {
+    const url = new URL(`${this.base}/${path}`);
+    url.searchParams.set('access_token', token);
+    url.searchParams.set('appsecret_proof', this.proof(token));
+    const response = await fetch(url, {
+      method,
+      headers: body ? { 'content-type': 'application/x-www-form-urlencoded' } : undefined,
+      body: body ? new URLSearchParams(body) : undefined,
+    });
+    const result = (await response.json()) as T & {
+      error?: {
+        message?: string;
+        code?: number;
+        error_subcode?: number;
+        is_transient?: boolean;
+        fbtrace_id?: string;
+      };
+    };
+    if (!response.ok || result.error) {
+      const error = new Error(result.error?.message ?? 'Meta request failed') as Error & {
+        meta?: unknown;
+        retryable?: boolean;
+      };
+      error.meta = {
+        code: result.error?.code,
+        subcode: result.error?.error_subcode,
+        requestId: result.error?.fbtrace_id,
+      };
+      error.retryable = Boolean(
+        result.error?.is_transient || response.status === 429 || response.status >= 500,
+      );
+      throw error;
+    }
+    return result;
+  }
+  async publishPhoto(i: { pageId: string; token: string; mediaUrl: string; message: string }) {
+    const r = await this.call<{ id: string; post_id?: string }>(
+      `${i.pageId}/photos`,
+      i.token,
+      'POST',
+      { url: i.mediaUrl, message: i.message, published: 'true' },
+    );
+    return { objectId: r.id, postId: r.post_id, processingRequired: false };
+  }
+  async publishVideo(i: { pageId: string; token: string; mediaUrl: string; message: string }) {
+    const r = await this.call<{ id: string }>(`${i.pageId}/videos`, i.token, 'POST', {
+      file_url: i.mediaUrl,
+      description: i.message,
+    });
+    return { objectId: r.id, processingRequired: true };
+  }
+  async getVideoStatus(i: { objectId: string; token: string }) {
+    const r = await this.call<{ status?: { video_status?: string; processing_progress?: number } }>(
+      `${i.objectId}?fields=status`,
+      i.token,
+    );
+    const s = r.status?.video_status?.toLowerCase();
+    return s === 'ready' ? 'READY' : s === 'error' ? 'ERROR' : 'PROCESSING';
+  }
+  async publishPageComment(i: { objectId: string; token: string; message: string }) {
+    const r = await this.call<{ id: string }>(`${i.objectId}/comments`, i.token, 'POST', {
+      message: i.message,
+    });
+    return { commentId: r.id };
+  }
+  async getPermalink(i: { objectId: string; token: string }) {
+    const r = await this.call<{ permalink_url?: string }>(
+      `${i.objectId}?fields=permalink_url`,
+      i.token,
+    );
+    return r.permalink_url ?? null;
+  }
+}

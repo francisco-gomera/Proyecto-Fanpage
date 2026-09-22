@@ -1,0 +1,61 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import type { CreatePostInput } from '@fanpage/contracts';
+import { AuthGuard, type AuthRequest } from '../common/auth.guard';
+import { PostsService } from './posts.service';
+@UseGuards(AuthGuard)
+@Controller('posts')
+export class PostsController {
+  constructor(private readonly posts: PostsService) {}
+  @Post() create(@Req() r: AuthRequest, @Body() b: CreatePostInput) {
+    return this.posts.create(r.auth.userId, r.auth.workspaceId, b);
+  }
+  @Get() list(@Req() r: AuthRequest, @Query() q: unknown) {
+    return this.posts.list(r.auth.workspaceId, q);
+  }
+  @Get(':postId') get(@Req() r: AuthRequest, @Param('postId') id: string) {
+    return this.posts.get(r.auth.workspaceId, id);
+  }
+  @Patch(':postId') update(@Req() r: AuthRequest, @Param('postId') id: string, @Body() b: unknown) {
+    return this.posts.update(r.auth.userId, r.auth.workspaceId, id, b);
+  }
+  @Delete(':postId') remove(@Req() r: AuthRequest, @Param('postId') id: string) {
+    return this.posts.remove(r.auth.userId, r.auth.workspaceId, id);
+  }
+  @Post(':postId/schedule') schedule(
+    @Req() r: AuthRequest,
+    @Param('postId') id: string,
+    @Body() b: { scheduledFor?: string },
+  ) {
+    return this.posts.schedule(r.auth.userId, r.auth.workspaceId, id, b.scheduledFor);
+  }
+  @Post(':postId/publish-now') now(@Req() r: AuthRequest, @Param('postId') id: string) {
+    return this.posts.publishNow(r.auth.userId, r.auth.workspaceId, id);
+  }
+  @Post(':postId/cancel') cancel(@Req() r: AuthRequest, @Param('postId') id: string) {
+    return this.posts.cancel(r.auth.userId, r.auth.workspaceId, id);
+  }
+  @Post(':postId/reschedule') reschedule(
+    @Req() r: AuthRequest,
+    @Param('postId') id: string,
+    @Body() b: { scheduledFor: string },
+  ) {
+    return this.posts.reschedule(r.auth.userId, r.auth.workspaceId, id, b.scheduledFor);
+  }
+  @Post(':postId/retry-publish') retryPublish(@Req() r: AuthRequest, @Param('postId') id: string) {
+    return this.posts.retryPublish(r.auth.userId, r.auth.workspaceId, id);
+  }
+  @Post(':postId/retry-comment') retryComment(@Req() r: AuthRequest, @Param('postId') id: string) {
+    return this.posts.retryComment(r.auth.userId, r.auth.workspaceId, id);
+  }
+}

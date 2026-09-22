@@ -1,12 +1,53 @@
 import { Injectable } from '@nestjs/common';
-import { DeleteObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { ObjectStoragePort } from './object-storage.port';
-@Injectable() export class S3StorageAdapter implements ObjectStoragePort {
-  private client = new S3Client({ region: process.env.OBJECT_STORAGE_REGION, endpoint: process.env.OBJECT_STORAGE_ENDPOINT, forcePathStyle: process.env.OBJECT_STORAGE_FORCE_PATH_STYLE === 'true', credentials: { accessKeyId: process.env.OBJECT_STORAGE_ACCESS_KEY_ID!, secretAccessKey: process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY! } });
+@Injectable()
+export class S3StorageAdapter implements ObjectStoragePort {
+  private client = new S3Client({
+    region: process.env.OBJECT_STORAGE_REGION,
+    endpoint: process.env.OBJECT_STORAGE_ENDPOINT,
+    forcePathStyle: process.env.OBJECT_STORAGE_FORCE_PATH_STYLE === 'true',
+    credentials: {
+      accessKeyId: process.env.OBJECT_STORAGE_ACCESS_KEY_ID!,
+      secretAccessKey: process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY!,
+    },
+  });
   private bucket = process.env.OBJECT_STORAGE_BUCKET!;
-  async presignUpload(key: string, contentType: string, sizeBytes: number) { const expiresIn = 600; const url = await getSignedUrl(this.client, new PutObjectCommand({ Bucket:this.bucket, Key:key, ContentType:contentType, ContentLength:sizeBytes }), { expiresIn }); return { url, headers: { 'content-type': contentType }, expiresIn }; }
-  async presignDownload(key: string, expiresIn = 3600) { return getSignedUrl(this.client, new HeadObjectCommand({ Bucket:this.bucket, Key:key }), { expiresIn }); }
-  async head(key: string) { const value = await this.client.send(new HeadObjectCommand({ Bucket:this.bucket, Key:key })); return { sizeBytes: value.ContentLength ?? 0, contentType: value.ContentType, checksum: value.ChecksumSHA256 ?? value.ETag }; }
-  async delete(key: string) { await this.client.send(new DeleteObjectCommand({ Bucket:this.bucket, Key:key })); }
+  async presignUpload(key: string, contentType: string, sizeBytes: number) {
+    const expiresIn = 600;
+    const url = await getSignedUrl(
+      this.client,
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ContentType: contentType,
+        ContentLength: sizeBytes,
+      }),
+      { expiresIn },
+    );
+    return { url, headers: { 'content-type': contentType }, expiresIn };
+  }
+  async presignDownload(key: string, expiresIn = 3600) {
+    return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+      expiresIn,
+    });
+  }
+  async head(key: string) {
+    const value = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+    return {
+      sizeBytes: value.ContentLength ?? 0,
+      contentType: value.ContentType,
+      checksum: value.ChecksumSHA256 ?? value.ETag,
+    };
+  }
+  async delete(key: string) {
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+  }
 }

@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
-const bool = z.string().optional().transform((value) => value === 'true');
+const bool = z
+  .string()
+  .optional()
+  .transform((value) => value === 'true');
 export const serverEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   WEB_URL: z.string().url(),
@@ -23,8 +26,14 @@ export const serverEnvSchema = z.object({
   OBJECT_STORAGE_ACCESS_KEY_ID: z.string().min(1),
   OBJECT_STORAGE_SECRET_ACCESS_KEY: z.string().min(1),
   OBJECT_STORAGE_FORCE_PATH_STYLE: bool,
-  MEDIA_MAX_IMAGE_BYTES: z.coerce.number().positive().default(10 * 1024 * 1024),
-  MEDIA_MAX_VIDEO_BYTES: z.coerce.number().positive().default(1024 * 1024 * 1024),
+  MEDIA_MAX_IMAGE_BYTES: z.coerce
+    .number()
+    .positive()
+    .default(10 * 1024 * 1024),
+  MEDIA_MAX_VIDEO_BYTES: z.coerce
+    .number()
+    .positive()
+    .default(1024 * 1024 * 1024),
   MIN_SCHEDULE_LEAD_SECONDS: z.coerce.number().nonnegative().default(60),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   SENTRY_DSN: z.string().optional(),
