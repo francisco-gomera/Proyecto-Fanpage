@@ -1,0 +1,34 @@
+import { z } from 'zod';
+
+const bool = z.string().optional().transform((value) => value === 'true');
+export const serverEnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  WEB_URL: z.string().url(),
+  API_URL: z.string().url(),
+  DATABASE_URL: z.string().min(1),
+  REDIS_URL: z.string().min(1),
+  SESSION_SECRET: z.string().min(32),
+  SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(604800),
+  META_APP_ID: z.string().min(1),
+  META_APP_SECRET: z.string().min(1),
+  META_LOGIN_CONFIGURATION_ID: z.string().min(1),
+  META_GRAPH_API_VERSION: z.string().regex(/^v\d+\.\d+$/),
+  META_REDIRECT_URI: z.string().url(),
+  TOKEN_ENCRYPTION_KEY_V1: z.string().min(43),
+  TOKEN_ENCRYPTION_ACTIVE_VERSION: z.coerce.number().int().positive().default(1),
+  OBJECT_STORAGE_PROVIDER: z.enum(['s3', 'r2']).default('s3'),
+  OBJECT_STORAGE_ENDPOINT: z.string().url().optional(),
+  OBJECT_STORAGE_REGION: z.string().default('auto'),
+  OBJECT_STORAGE_BUCKET: z.string().min(1),
+  OBJECT_STORAGE_ACCESS_KEY_ID: z.string().min(1),
+  OBJECT_STORAGE_SECRET_ACCESS_KEY: z.string().min(1),
+  OBJECT_STORAGE_FORCE_PATH_STYLE: bool,
+  MEDIA_MAX_IMAGE_BYTES: z.coerce.number().positive().default(10 * 1024 * 1024),
+  MEDIA_MAX_VIDEO_BYTES: z.coerce.number().positive().default(1024 * 1024 * 1024),
+  MIN_SCHEDULE_LEAD_SECONDS: z.coerce.number().nonnegative().default(60),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+  SENTRY_DSN: z.string().optional(),
+});
+
+export type ServerEnv = z.infer<typeof serverEnvSchema>;
+export const parseServerEnv = (env: NodeJS.ProcessEnv): ServerEnv => serverEnvSchema.parse(env);

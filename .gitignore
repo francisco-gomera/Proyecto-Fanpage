@@ -1,0 +1,11 @@
+node_modules
+.next
+dist
+coverage
+.turbo
+.env
+.env.local
+*.log
+packages/database/generated
+apps/web/playwright-report
+apps/web/test-results
