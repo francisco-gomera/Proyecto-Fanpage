@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
   UnauthorizedException,
@@ -12,7 +13,7 @@ import {
   selectPagesSchema,
   type SafeFacebookPageDto,
 } from '@fanpage/contracts';
-import { PrismaService } from '../common/prisma.module';
+import { PrismaService } from '../common/prisma.service';
 import { MetaGraphClient } from '../meta/meta-graph.client';
 import { TokenVaultService } from '../crypto/token-vault.service';
 
@@ -26,9 +27,9 @@ const requiredScopes = [
 @Injectable()
 export class FacebookPagesService {
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly meta: MetaGraphClient,
-    private readonly vault: TokenVaultService,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(MetaGraphClient) private readonly meta: MetaGraphClient,
+    @Inject(TokenVaultService) private readonly vault: TokenVaultService,
   ) {}
 
   async list(workspaceId: string, selectedOnly = false): Promise<SafeFacebookPageDto[]> {

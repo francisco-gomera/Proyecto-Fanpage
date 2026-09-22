@@ -1,9 +1,29 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 export default function Login() {
   const [error, setError] = useState('');
+  const [missingPermissions, setMissingPermissions] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('error');
+    if (!code) return;
+    const messages: Record<string, string> = {
+      META_PERMISSION_MISSING:
+        'Facebook no concedió todos los permisos necesarios. Revisa la configuración de Facebook Login for Business y vuelve a autorizar.',
+      META_LOGIN_CANCELLED: 'La autorización de Facebook fue cancelada antes de terminar.',
+      META_TOKEN_INVALID: 'Facebook devolvió un acceso inválido o destinado a otra aplicación.',
+      META_IDENTITY_MISMATCH: 'La identidad devuelta por Facebook no coincide con esta conexión.',
+      META_LOGIN_FAILED: 'No pudimos completar el acceso con Facebook. Inténtalo nuevamente.',
+    };
+    setError(
+      messages[code] ?? 'No pudimos completar el acceso con Facebook. Inténtalo nuevamente.',
+    );
+    setMissingPermissions(
+      (params.get('missing') ?? '').split(',').filter((permission) => permission.length > 0),
+    );
+  }, []);
   async function connect() {
     try {
       setLoading(true);
@@ -33,7 +53,16 @@ export default function Login() {
         <p className="subtitle" style={{ lineHeight: 1.6 }}>
           Conecta Meta, prepara fotos o videos y publica el primer comentario como tu propia Página.
         </p>
-        {error && <div className="error">{error}</div>}
+        {error && (
+          <div className="error">
+            {error}
+            {missingPermissions.length > 0 && (
+              <div style={{ marginTop: 8 }}>
+                Faltan: <code>{missingPermissions.join(', ')}</code>
+              </div>
+            )}
+          </div>
+        )}
         <button
           className="btn"
           disabled={loading}

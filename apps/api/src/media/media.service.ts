@@ -8,12 +8,12 @@ import {
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
 import { presignMediaSchema, type PresignMediaInput } from '@fanpage/contracts';
-import { PrismaService } from '../common/prisma.module';
+import { PrismaService } from '../common/prisma.service';
 import { OBJECT_STORAGE, type ObjectStoragePort } from '../storage/object-storage.port';
 @Injectable()
 export class MediaService {
   constructor(
-    private readonly prisma: PrismaService,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(OBJECT_STORAGE) private readonly storage: ObjectStoragePort,
   ) {}
   async presign(workspaceId: string, input: PresignMediaInput) {

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,14 +11,14 @@ import {
   updatePostSchema,
   type CreatePostInput,
 } from '@fanpage/contracts';
-import { PrismaService } from '../common/prisma.module';
+import { PrismaService } from '../common/prisma.service';
 import { SchedulingService } from '../scheduling/scheduling.service';
 
 @Injectable()
 export class PostsService {
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly scheduling: SchedulingService,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(SchedulingService) private readonly scheduling: SchedulingService,
   ) {}
   private include = {
     facebookPage: {

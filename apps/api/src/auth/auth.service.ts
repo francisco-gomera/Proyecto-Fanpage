@@ -1,7 +1,7 @@
-import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Prisma, type MetaAuthIntent } from '@fanpage/database';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { PrismaService } from '../common/prisma.module';
+import { PrismaService } from '../common/prisma.service';
 import { MetaGraphClient } from '../meta/meta-graph.client';
 import { TokenVaultService } from '../crypto/token-vault.service';
 import { FacebookPagesService } from '../facebook-pages/facebook-pages.service';
@@ -17,10 +17,10 @@ const requiredScopes = [
 @Injectable()
 export class AuthService {
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly meta: MetaGraphClient,
-    private readonly vault: TokenVaultService,
-    private readonly pages: FacebookPagesService,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(MetaGraphClient) private readonly meta: MetaGraphClient,
+    @Inject(TokenVaultService) private readonly vault: TokenVaultService,
+    @Inject(FacebookPagesService) private readonly pages: FacebookPagesService,
   ) {}
 
   async start(intent: MetaAuthIntent = 'SIGNUP_OR_LOGIN', userId?: string) {
@@ -42,6 +42,8 @@ export class AuthService {
     url.searchParams.set('redirect_uri', process.env.META_REDIRECT_URI!);
     url.searchParams.set('state', state);
     url.searchParams.set('config_id', process.env.META_LOGIN_CONFIGURATION_ID!);
+    url.searchParams.set('scope', requiredScopes.join(','));
+    url.searchParams.set('auth_type', 'rerequest');
     url.searchParams.set('response_type', 'code');
     return {
       state,
@@ -79,10 +81,14 @@ export class AuthService {
         code: 'META_TOKEN_INVALID',
         message: 'Tu conexión con Facebook debe actualizarse.',
       });
-    if (!requiredScopes.every((scope) => inspected.data.scopes.includes(scope)))
+    const missingPermissions = requiredScopes.filter(
+      (scope) => !inspected.data.scopes.includes(scope),
+    );
+    if (missingPermissions.length)
       throw new UnauthorizedException({
         code: 'META_PERMISSION_MISSING',
         message: 'Necesitamos los permisos indicados para administrar tus Pages.',
+        missingPermissions,
       });
 
     const profile = await this.meta.getProfile(exchanged.token);

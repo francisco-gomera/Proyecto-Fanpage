@@ -1,13 +1,24 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { pageSelectionSchema } from '@fanpage/contracts';
 import { AuthGuard, type AuthRequest } from '../common/auth.guard';
 import { FacebookPagesService } from './facebook-pages.service';
-import { PrismaService } from '../common/prisma.module';
+import { PrismaService } from '../common/prisma.service';
 
 @UseGuards(AuthGuard)
 @Controller('facebook/pages')
 export class FacebookPagesController {
-  constructor(private readonly pages: FacebookPagesService) {}
+  constructor(@Inject(FacebookPagesService) private readonly pages: FacebookPagesService) {}
 
   @Get()
   list(@Req() req: AuthRequest) {
@@ -34,7 +45,7 @@ export class FacebookPagesController {
 @UseGuards(AuthGuard)
 @Controller('onboarding')
 export class OnboardingController {
-  constructor(private readonly pages: FacebookPagesService) {}
+  constructor(@Inject(FacebookPagesService) private readonly pages: FacebookPagesService) {}
 
   @Get('pages')
   list(@Req() req: AuthRequest) {
@@ -55,7 +66,7 @@ export class OnboardingController {
 @UseGuards(AuthGuard)
 @Controller('meta/connection')
 export class MetaConnectionController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
   @Get()
   async get(@Req() req: AuthRequest) {

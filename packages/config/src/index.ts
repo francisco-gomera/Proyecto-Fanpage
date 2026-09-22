@@ -1,4 +1,27 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { z } from 'zod';
+
+function loadEnv() {
+  const candidates = [
+    resolve(process.cwd(), '.env'),
+    resolve(process.cwd(), '../../.env'),
+    resolve(__dirname, '../../../.env'),
+    resolve(__dirname, '../../../../.env'),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      try {
+        process.loadEnvFile(candidate);
+        break;
+      } catch {
+        // Continúa con la siguiente ubicación posible del archivo de entorno.
+      }
+    }
+  }
+}
+
+loadEnv();
 
 const bool = z
   .string()
@@ -40,4 +63,7 @@ export const serverEnvSchema = z.object({
 });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
-export const parseServerEnv = (env: NodeJS.ProcessEnv): ServerEnv => serverEnvSchema.parse(env);
+export const parseServerEnv = (env: NodeJS.ProcessEnv): ServerEnv => {
+  loadEnv();
+  return serverEnvSchema.parse(env);
+};

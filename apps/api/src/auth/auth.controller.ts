@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpException,
   Inject,
   NotFoundException,
   Param,
@@ -18,13 +19,13 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { startMetaAuthSchema } from '@fanpage/contracts';
 import { AuthService } from './auth.service';
 import { AuthGuard, type AuthRequest } from '../common/auth.guard';
-import { PrismaService } from '../common/prisma.module';
+import { PrismaService } from '../common/prisma.service';
 import { OBJECT_STORAGE, type ObjectStoragePort } from '../storage/object-storage.port';
 @Controller()
 export class AuthController {
   constructor(
-    private readonly auth: AuthService,
-    private readonly prisma: PrismaService,
+    @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(OBJECT_STORAGE) private readonly storage: ObjectStoragePort,
   ) {}
   @Post('auth/meta/start')
@@ -52,21 +53,30 @@ export class AuthController {
     @Req() request: Request,
     @Res() response: Response,
   ) {
-    if (oauthError || !code || !state)
-      throw new BadRequestException({
-        code: 'META_LOGIN_CANCELLED',
-        message: 'La autorizacion de Facebook fue cancelada o no se completo.',
+    try {
+      if (oauthError || !code || !state)
+        throw new BadRequestException({
+          code: 'META_LOGIN_CANCELLED',
+          message: 'La autorización de Facebook fue cancelada o no se completó.',
+        });
+      const result = await this.auth.callback(code, state, request.cookies?.oauth_state);
+      response.clearCookie('oauth_state', { path: '/v1/auth/meta/callback' });
+      response.cookie('session', result.sessionToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: Number(process.env.SESSION_TTL_SECONDS ?? 604800) * 1000,
+        path: '/',
       });
-    const result = await this.auth.callback(code, state, request.cookies?.oauth_state);
-    response.clearCookie('oauth_state', { path: '/v1/auth/meta/callback' });
-    response.cookie('session', result.sessionToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: Number(process.env.SESSION_TTL_SECONDS ?? 604800) * 1000,
-      path: '/',
-    });
-    response.redirect(`${process.env.WEB_URL}${result.nextPath}`);
+      response.redirect(`${process.env.WEB_URL}${result.nextPath}`);
+    } catch (error) {
+      response.clearCookie('oauth_state', { path: '/v1/auth/meta/callback' });
+      const failure = this.oauthFailure(error);
+      const query = new URLSearchParams({ error: failure.code });
+      if (failure.missingPermissions.length)
+        query.set('missing', failure.missingPermissions.join(','));
+      response.redirect(`${process.env.WEB_URL}/login?${query.toString()}`);
+    }
   }
   @Post('auth/logout') async logout(
     @Req() request: Request,
@@ -158,5 +168,21 @@ export class AuthController {
       maxAge: 600000,
       path: '/v1/auth/meta/callback',
     });
+  }
+
+  private oauthFailure(error: unknown) {
+    const response = error instanceof HttpException ? error.getResponse() : error;
+    if (response && typeof response === 'object') {
+      const value = response as { code?: unknown; missingPermissions?: unknown };
+      return {
+        code: typeof value.code === 'string' ? value.code : 'META_LOGIN_FAILED',
+        missingPermissions: Array.isArray(value.missingPermissions)
+          ? value.missingPermissions.filter(
+              (permission): permission is string => typeof permission === 'string',
+            )
+          : [],
+      };
+    }
+    return { code: 'META_LOGIN_FAILED', missingPermissions: [] as string[] };
   }
 }
