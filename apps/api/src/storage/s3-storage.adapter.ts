@@ -41,7 +41,7 @@ export class S3StorageAdapter implements ObjectStoragePort {
       expiresIn,
     });
   }
-    async exists(key: string): Promise<boolean> {
+  async exists(key: string): Promise<boolean> {
     try {
       await this.head(key);
       return true;
@@ -53,7 +53,9 @@ export class S3StorageAdapter implements ObjectStoragePort {
     let lastError: any;
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
-        const value = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+        const value = await this.client.send(
+          new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+        );
         return {
           sizeBytes: value.ContentLength ?? 0,
           contentType: value.ContentType,

@@ -164,10 +164,21 @@
   border-radius: 50%;
 }
 
-.dot-scheduled { background: #3b82f6; box-shadow: 0 0 6px #3b82f6; }
-.dot-draft { background: #64748b; }
-.dot-published { background: #10b981; box-shadow: 0 0 6px #10b981; }
-.dot-failed { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+.dot-scheduled {
+  background: #3b82f6;
+  box-shadow: 0 0 6px #3b82f6;
+}
+.dot-draft {
+  background: #64748b;
+}
+.dot-published {
+  background: #10b981;
+  box-shadow: 0 0 6px #10b981;
+}
+.dot-failed {
+  background: #ef4444;
+  box-shadow: 0 0 6px #ef4444;
+}
 
 /* VIEW: MONTH GRID */
 .month-grid-container {
@@ -383,10 +394,26 @@
   letter-spacing: 0.3px;
 }
 
-.badge-status.scheduled { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
-.badge-status.draft { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
-.badge-status.published { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
-.badge-status.failed { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+.badge-status.scheduled {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+.badge-status.draft {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #e2e8f0;
+}
+.badge-status.published {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+.badge-status.failed {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
 
 /* VIEW: WEEK GRID */
 .week-grid-container {
@@ -533,10 +560,18 @@
   box-shadow: 0 3px 8px rgba(15, 23, 42, 0.08);
 }
 
-.week-post-card.cat-scheduled { border-left: 3px solid #3b82f6; }
-.week-post-card.cat-draft { border-left: 3px solid #64748b; }
-.week-post-card.cat-published { border-left: 3px solid #10b981; }
-.week-post-card.cat-failed { border-left: 3px solid #ef4444; }
+.week-post-card.cat-scheduled {
+  border-left: 3px solid #3b82f6;
+}
+.week-post-card.cat-draft {
+  border-left: 3px solid #64748b;
+}
+.week-post-card.cat-published {
+  border-left: 3px solid #10b981;
+}
+.week-post-card.cat-failed {
+  border-left: 3px solid #ef4444;
+}
 
 /* Highlighted Post Focus Effect & Banner */
 .highlight-banner {
@@ -580,7 +615,9 @@
 .week-post-card.highlighted-post-card {
   outline: 3px solid #4f46e5 !important;
   border-color: #4f46e5 !important;
-  box-shadow: 0 0 0 6px rgba(79, 70, 229, 0.25), 0 8px 24px rgba(79, 70, 229, 0.28) !important;
+  box-shadow:
+    0 0 0 6px rgba(79, 70, 229, 0.25),
+    0 8px 24px rgba(79, 70, 229, 0.28) !important;
   animation: pulseCardHighlight 1.8s ease-in-out infinite alternate !important;
   z-index: 30 !important;
   position: relative !important;
@@ -590,11 +627,15 @@
 @keyframes pulseCardHighlight {
   0% {
     transform: scale(1.02);
-    box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.3), 0 4px 12px rgba(79, 70, 229, 0.15);
+    box-shadow:
+      0 0 0 4px rgba(79, 70, 229, 0.3),
+      0 4px 12px rgba(79, 70, 229, 0.15);
   }
   100% {
     transform: scale(1.05);
-    box-shadow: 0 0 0 10px rgba(79, 70, 229, 0.1), 0 12px 28px rgba(79, 70, 229, 0.35);
+    box-shadow:
+      0 0 0 10px rgba(79, 70, 229, 0.1),
+      0 12px 28px rgba(79, 70, 229, 0.35);
   }
 }
 
@@ -670,7 +711,9 @@
   max-height: 85vh;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.05);
+  box-shadow:
+    0 25px 60px -15px rgba(0, 0, 0, 0.35),
+    0 0 0 1px rgba(0, 0, 0, 0.05);
   overflow: hidden;
 }
 

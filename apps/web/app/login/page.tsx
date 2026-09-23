@@ -100,7 +100,8 @@ export default function Login() {
               height: 56,
               margin: '0 auto 16px',
               borderRadius: 16,
-              background: 'linear-gradient(135deg, rgba(79, 70, 229, 0.3) 0%, rgba(59, 130, 246, 0.3) 100%)',
+              background:
+                'linear-gradient(135deg, rgba(79, 70, 229, 0.3) 0%, rgba(59, 130, 246, 0.3) 100%)',
               border: '1px solid rgba(129, 140, 248, 0.4)',
               display: 'flex',
               alignItems: 'center',
@@ -144,13 +145,22 @@ export default function Login() {
             }}
           >
             Creando-<span className="gradient-text">Historias</span>
-            <span style={{ display: 'block', fontSize: '20px', fontWeight: 600, color: '#94a3b8', marginTop: 4 }}>
+            <span
+              style={{
+                display: 'block',
+                fontSize: '20px',
+                fontWeight: 600,
+                color: '#94a3b8',
+                marginTop: 4,
+              }}
+            >
               Fanpage Publisher Pro
             </span>
           </h1>
 
           <p style={{ color: '#94a3b8', fontSize: '14px', lineHeight: 1.5, margin: 0 }}>
-            Gestiona, programa y publica contenido multimedia en tus Facebook Pages con sincronización automática.
+            Gestiona, programa y publica contenido multimedia en tus Facebook Pages con
+            sincronización automática.
           </p>
         </div>
 
@@ -172,7 +182,16 @@ export default function Login() {
             'Calendario editorial con vistas de mes y semana horaria',
             'Publicación automática de primer comentario como la Page',
           ].map((feat, i) => (
-            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '13px', color: '#cbd5e1' }}>
+            <div
+              key={i}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                fontSize: '13px',
+                color: '#cbd5e1',
+              }}
+            >
               <CheckCircle2 size={16} style={{ color: '#10b981', flexShrink: 0 }} />
               <span>{feat}</span>
             </div>
@@ -264,6 +283,10 @@ export default function Login() {
             ·{' '}
             <Link href="/terms" style={{ color: '#818cf8', textDecoration: 'none' }}>
               Términos
+            </Link>{' '}
+            ·{' '}
+            <Link href="/data-deletion" style={{ color: '#818cf8', textDecoration: 'none' }}>
+              Eliminación de datos
             </Link>
           </p>
         </div>

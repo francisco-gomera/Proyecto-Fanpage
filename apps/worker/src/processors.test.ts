@@ -1,21 +1,38 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Processors } from './processors';
 
-function setup(status = 'COMMENT_PENDING', revision = 3) {
+function setup(status = 'COMMENT_PENDING', revision = 3, overrides: Record<string, any> = {}) {
   const post = {
     id: 'p1',
     status,
     revision,
-    facebookObjectId: 'video1',
+    message: 'Historia para publicar',
+    facebookObjectId: status === 'COMMENT_PENDING' || status === 'COMMENT_FAILED' ? 'video1' : null,
     firstComment: 'Comentario',
     facebookCommentId: null,
-    facebookPage: {},
+    facebookPage: {
+      selectionStatus: 'SELECTED',
+      accessStatus: 'ACTIVE',
+      facebookPageId: 'page_123',
+      pageTokenCiphertext: 'cipher',
+      pageTokenIv: 'iv',
+      pageTokenAuthTag: 'tag',
+      encryptionKeyVersion: 1,
+    },
     mediaAssetId: 'm1',
+    mediaAsset: {
+      type: 'IMAGE',
+      storageKey: 'workspaces/w1/media/m1/raw.jpg',
+    },
+    updatedAt: new Date(),
+    ...overrides,
   };
+
   const db = {
     scheduledPost: {
       findUnique: vi.fn().mockResolvedValue(post),
       update: vi.fn().mockResolvedValue(post),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     publicationAttempt: {
       aggregate: vi.fn().mockResolvedValue({ _max: { attemptNumber: 5 } }),
@@ -25,27 +42,41 @@ function setup(status = 'COMMENT_PENDING', revision = 3) {
     mediaAsset: { findUnique: vi.fn().mockResolvedValue(null) },
     $transaction: vi.fn().mockImplementation((queries) => Promise.all(queries)),
   };
+
   const publisher = {
     publishPageComment: vi.fn().mockResolvedValue({ commentId: 'comment1' }),
     getPermalink: vi.fn().mockResolvedValue('https://www.facebook.com/video1'),
     publishVideo: vi.fn(),
-    publishPhoto: vi.fn(),
+    publishPhoto: vi
+      .fn()
+      .mockResolvedValue({ objectId: 'photo1', postId: 'post1', processingRequired: false }),
+    reconcilePublishedPost: vi.fn().mockResolvedValue(null),
+    getVideoStatus: vi.fn(),
   };
+
   const queue = { add: vi.fn() };
+  const storage = {
+    getUrl: vi.fn().mockResolvedValue('https://signed.r2.cloudflarestorage.com/raw.jpg'),
+    delete: vi.fn(),
+  };
+
   const worker = new Processors(
     db as never,
     queue as never,
     publisher as never,
-    {} as never,
+    storage as never,
     { decrypt: () => 'synthetic-token' } as never,
   );
+
   const job = { data: { version: 1, postId: 'p1', revision: 3 } } as never;
-  return { worker, db, publisher, queue, job };
+  return { worker, db, publisher, queue, job, storage };
 }
 
 describe('comment retry processing', () => {
   it('only sends a comment and clears stale failure messages after success', async () => {
-    const { worker, db, publisher, job } = setup();
+    const { worker, db, publisher, job } = setup('COMMENT_PENDING', 3, {
+      facebookObjectId: 'video1',
+    });
     await worker.comment(job);
     expect(publisher.publishPageComment).toHaveBeenCalledTimes(1);
     expect(publisher.publishVideo).not.toHaveBeenCalled();
@@ -69,20 +100,95 @@ describe('comment retry processing', () => {
     },
   );
 
-  it('ignores a stale job from before the manual retry', async () => {
+  it('ignores a stale job from before the manual retry or auto-heal', async () => {
     const { worker, publisher, job } = setup('COMMENT_PENDING', 4);
     await worker.comment(job);
     expect(publisher.publishPageComment).not.toHaveBeenCalled();
   });
 
   it.each(['COMPLETED', 'COMMENT_PENDING', 'COMMENT_FAILED', 'PROCESSING_MEDIA'])(
-    'does not restart publication or comments for %s',
+    'does not restart publication for %s',
     async (status) => {
-      const { worker, db, queue, publisher, job } = setup(status);
+      const { worker, queue, publisher, job } = setup(status);
       await worker.publish(job);
       expect(queue.add).not.toHaveBeenCalled();
-      expect(db.scheduledPost.update).not.toHaveBeenCalled();
-      expect(publisher.publishVideo).not.toHaveBeenCalled();
+      expect(publisher.publishPhoto).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('ambiguous write handling and reconciliation (P0.5 & P0.6)', () => {
+  it('transitions to PUBLISH_UNKNOWN and avoids duplicate publication when POST returns AMBIGUOUS_WRITE', async () => {
+    const { worker, db, publisher, queue, job } = setup('QUEUED', 3);
+    publisher.publishPhoto.mockRejectedValue(
+      Object.assign(new Error('Network disconnected mid-request'), {
+        code: 'AMBIGUOUS_WRITE',
+        category: 'AMBIGUOUS_WRITE',
+      }),
+    );
+
+    await worker.publish(job);
+
+    expect(db.scheduledPost.update).toHaveBeenCalledWith({
+      where: { id: 'p1' },
+      data: expect.objectContaining({
+        status: 'PUBLISH_UNKNOWN',
+        lastErrorCode: 'AMBIGUOUS_WRITE',
+      }),
+    });
+    // Crucial: BullMQ queue must NOT have been scheduled for an immediate blind retry
+    expect(queue.add).not.toHaveBeenCalledWith(
+      'publish-media',
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('reconciles PUBLISH_UNKNOWN post when Meta confirms the post was created', async () => {
+    const { worker, db, publisher, queue } = setup('PUBLISH_UNKNOWN', 3);
+    publisher.reconcilePublishedPost.mockResolvedValue({
+      objectId: 'fb_found_id',
+      postId: 'fb_found_post',
+      processingRequired: false,
+    });
+
+    await worker.reconcilePost('p1', 3);
+
+    expect(publisher.reconcilePublishedPost).toHaveBeenCalledTimes(1);
+    expect(db.scheduledPost.update).toHaveBeenCalledWith({
+      where: { id: 'p1' },
+      data: expect.objectContaining({
+        status: 'PUBLISHED',
+        facebookObjectId: 'fb_found_id',
+        facebookPostId: 'fb_found_post',
+      }),
+    });
+    // Enqueues first comment after reconciled success
+    expect(queue.add).toHaveBeenCalledWith(
+      'publish-first-comment',
+      expect.objectContaining({ postId: 'p1', revision: 3 }),
+      expect.anything(),
+    );
+  });
+
+  it('confirms failure to PUBLISH_FAILED when post is not found after reconciliation window has elapsed', async () => {
+    // 3 minutes ago
+    const threeMinutesAgo = new Date(Date.now() - 180000);
+    const { worker, db, publisher, queue } = setup('PUBLISH_UNKNOWN', 3, {
+      updatedAt: threeMinutesAgo,
+    });
+    publisher.reconcilePublishedPost.mockResolvedValue(null);
+
+    await worker.reconcilePost('p1', 3);
+
+    expect(publisher.reconcilePublishedPost).toHaveBeenCalledTimes(1);
+    expect(db.scheduledPost.update).toHaveBeenCalledWith({
+      where: { id: 'p1' },
+      data: expect.objectContaining({
+        status: 'PUBLISH_FAILED',
+        lastErrorCode: 'META_RECONCILIATION_NOT_FOUND',
+      }),
+    });
+    expect(queue.add).not.toHaveBeenCalled();
+  });
 });

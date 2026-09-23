@@ -52,11 +52,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   (href !== '/posts' || pathname === '/posts/new'));
 
               return (
-                <Link
-                  href={href}
-                  key={href}
-                  className={`nav-item ${isActive ? 'active' : ''}`}
-                >
+                <Link href={href} key={href} className={`nav-item ${isActive ? 'active' : ''}`}>
                   <div className="nav-item-content">
                     <Icon size={18} />
                     <span>{label}</span>
@@ -87,10 +83,96 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
             <ExternalLink size={14} style={{ color: '#64748b' }} />
           </a>
+
+          {/* Legal and compliance links */}
+          <div
+            style={{
+              marginTop: 14,
+              paddingTop: 12,
+              borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '6px 12px',
+              fontSize: '0.72rem',
+              color: '#64748b',
+              justifyContent: 'center',
+            }}
+          >
+            <Link
+              href="/privacy"
+              style={{
+                color: '#64748b',
+                textDecoration: 'none',
+                transition: 'color 0.15s',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = '#a5b4fc')}
+              onMouseLeave={(e) => (e.currentTarget.style.color = '#64748b')}
+            >
+              Privacidad
+            </Link>
+            <span>·</span>
+            <Link
+              href="/terms"
+              style={{
+                color: '#64748b',
+                textDecoration: 'none',
+                transition: 'color 0.15s',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = '#a5b4fc')}
+              onMouseLeave={(e) => (e.currentTarget.style.color = '#64748b')}
+            >
+              Términos
+            </Link>
+            <span>·</span>
+            <Link
+              href="/data-deletion"
+              style={{
+                color: '#64748b',
+                textDecoration: 'none',
+                transition: 'color 0.15s',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = '#a5b4fc')}
+              onMouseLeave={(e) => (e.currentTarget.style.color = '#64748b')}
+            >
+              Eliminación de datos
+            </Link>
+          </div>
         </div>
       </aside>
 
-      <main className="main">{children}</main>
+      <main
+        className="main"
+        style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}
+      >
+        <div style={{ flex: 1 }}>{children}</div>
+        <footer
+          style={{
+            padding: '24px 32px',
+            borderTop: '1px solid rgba(255, 255, 255, 0.05)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: '0.8rem',
+            color: '#64748b',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginTop: 40,
+          }}
+        >
+          <div>© {new Date().getFullYear()} Creando-Fanpage · Todos los derechos reservados.</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+            <Link href="/privacy" style={{ color: '#94a3b8', textDecoration: 'none' }}>
+              Política de Privacidad
+            </Link>
+            <Link href="/terms" style={{ color: '#94a3b8', textDecoration: 'none' }}>
+              Condiciones del Servicio
+            </Link>
+            <Link href="/data-deletion" style={{ color: '#94a3b8', textDecoration: 'none' }}>
+              Instrucciones de Eliminación de Datos
+            </Link>
+          </div>
+        </footer>
+      </main>
     </div>
   );
 }

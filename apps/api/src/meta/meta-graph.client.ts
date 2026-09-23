@@ -1,4 +1,3 @@
-import * as fs from 'node:fs';
 import { Injectable } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
 import type { MetaApiError } from '@fanpage/contracts';
@@ -73,16 +72,16 @@ export class MetaGraphClient {
       body = (await response.json()) as any;
     } catch (netErr: any) {
       const errLog = `[exchangeCode Network Error] ${new Date().toISOString()}: ${netErr?.message} ${netErr?.stack}\n`;
-      fs.appendFileSync('oauth_error.log', errLog);
       console.error(errLog);
       throw netErr;
     }
 
     if (!response.ok || !body.access_token) {
       const errLog = `[exchangeCode Response Error] ${new Date().toISOString()}: status=${response.status}, body=${JSON.stringify(body)}\n`;
-      fs.appendFileSync('oauth_error.log', errLog);
       console.error(errLog);
-      throw new Error(`Meta token exchange failed (${response.status}): ${body?.error?.message || JSON.stringify(body)}`);
+      throw new Error(
+        `Meta token exchange failed (${response.status}): ${body?.error?.message || JSON.stringify(body)}`,
+      );
     }
     return { token: body.access_token, expiresIn: body.expires_in };
   }

@@ -269,9 +269,7 @@ export default function Pages() {
           )}
         </div>
 
-        {!groups.available.length && (
-          <p className="muted">No hay Pages nuevas disponibles.</p>
-        )}
+        {!groups.available.length && <p className="muted">No hay Pages nuevas disponibles.</p>}
 
         <div className="grid">
           {groups.available.map((page) => {

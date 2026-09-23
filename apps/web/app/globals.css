@@ -2,22 +2,22 @@
 
 :root {
   /* Modern Editorial Palette - Inspired by Creando-Historias */
-  --ink: #0f172a;           /* Slate 900 */
+  --ink: #0f172a; /* Slate 900 */
   --ink-secondary: #334155; /* Slate 700 */
-  --muted: #64748b;         /* Slate 500 */
-  --muted-light: #94a3b8;   /* Slate 400 */
-  --line: #e2e8f0;          /* Slate 200 */
-  --line-subtle: #f1f5f9;   /* Slate 100 */
-  
-  --paper: #f8fafc;         /* Slate 50 Canvas */
+  --muted: #64748b; /* Slate 500 */
+  --muted-light: #94a3b8; /* Slate 400 */
+  --line: #e2e8f0; /* Slate 200 */
+  --line-subtle: #f1f5f9; /* Slate 100 */
+
+  --paper: #f8fafc; /* Slate 50 Canvas */
   --card: #ffffff;
-  
+
   /* Brand Gradients & Primary */
-  --primary: #4f46e5;        /* Indigo 600 */
-  --primary-hover: #4338ca;  /* Indigo 700 */
-  --primary-light: #eef2ff;  /* Indigo 50 */
+  --primary: #4f46e5; /* Indigo 600 */
+  --primary-hover: #4338ca; /* Indigo 700 */
+  --primary-light: #eef2ff; /* Indigo 50 */
   --primary-border: #c7d2fe;
-  
+
   --brand-gradient: linear-gradient(135deg, #4f46e5 0%, #3b82f6 50%, #06b6d4 100%);
   --brand-gradient-btn: linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%);
   --brand-gradient-hover: linear-gradient(135deg, #4338ca 0%, #2563eb 100%);
@@ -32,15 +32,15 @@
   --sidebar-active-text: #818cf8;
 
   /* Semantic Accents */
-  --green: #10b981;         /* Emerald 500 */
+  --green: #10b981; /* Emerald 500 */
   --green-light: #ecfdf5;
   --green-border: #a7f3d0;
 
-  --amber: #f59e0b;         /* Amber 500 */
+  --amber: #f59e0b; /* Amber 500 */
   --amber-light: #fffbeb;
   --amber-border: #fde68a;
 
-  --red: #ef4444;           /* Red 500 */
+  --red: #ef4444; /* Red 500 */
   --red-light: #fef2f2;
   --red-border: #fecaca;
 
@@ -66,12 +66,22 @@ body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
-  font-family: 'Plus Jakarta Sans', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family:
+    'Plus Jakarta Sans',
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-button, input, select, textarea {
+button,
+input,
+select,
+textarea {
   font-family: inherit;
 }
 
@@ -316,7 +326,9 @@ a {
   border-radius: var(--radius-card);
   padding: 24px;
   box-shadow: var(--shadow-card);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .card:hover {
@@ -438,7 +450,9 @@ a {
   color: var(--ink);
   font-size: 14px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .field input:focus,
@@ -705,13 +719,23 @@ a {
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes scaleUp {
-  from { opacity: 0; transform: scale(0.96); }
-  to { opacity: 1; transform: scale(1); }
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 @media (max-width: 950px) {

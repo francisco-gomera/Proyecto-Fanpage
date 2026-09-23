@@ -1,3 +1,4 @@
+import { OutboxModule } from './outbox/outbox.module';
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard } from '@nestjs/throttler';
@@ -15,6 +16,7 @@ import { StorageModule } from './storage/storage.module';
 
 @Module({
   imports: [
+    OutboxModule,
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 100 }]),
     PrismaModule,
     CryptoModule,

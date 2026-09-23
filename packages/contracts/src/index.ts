@@ -1,11 +1,25 @@
 import { z } from 'zod';
 
 export const mediaTypes = ['IMAGE', 'VIDEO'] as const;
+export const mediaStatuses = [
+  'PENDING_UPLOAD',
+  'UPLOADED',
+  'PROCESSING',
+  'VALIDATED',
+  'FAILED',
+  'DELETED',
+] as const;
+export type ProcessMediaJobV1 = {
+  version: 1;
+  mediaAssetId: string;
+  workspaceId: string;
+};
 export const postStatuses = [
   'DRAFT',
   'SCHEDULED',
   'QUEUED',
   'PUBLISHING',
+  'PUBLISH_UNKNOWN',
   'PROCESSING_MEDIA',
   'PUBLISHED',
   'COMMENT_PENDING',
@@ -108,16 +122,154 @@ export const canCommentAsPage = (tasks: readonly string[]) =>
   tasks.some((task) => commentTasks.has(task));
 
 export type PublishMediaJobV1 = { version: 1; postId: string; revision: number };
+export type MetaErrorCategory =
+  'AUTH' | 'PERMISSION' | 'RATE_LIMIT' | 'VALIDATION' | 'TRANSIENT' | 'UNKNOWN' | 'AMBIGUOUS_WRITE';
+
 export type MetaApiError = {
-  category: 'AUTH' | 'PERMISSION' | 'RATE_LIMIT' | 'VALIDATION' | 'TRANSIENT' | 'UNKNOWN';
-  code?: string;
-  subcode?: string;
+  category: MetaErrorCategory;
+  code?: string | undefined;
+  subcode?: string | undefined;
   isTransient: boolean;
   userMessage: string;
-  providerRequestId?: string;
+  providerRequestId?: string | undefined;
 };
+
+export function classifyMetaError(params: {
+  status?: number;
+  code?: number | string;
+  subcode?: number | string;
+  isTransient?: boolean;
+  isTimeout?: boolean;
+  method?: string;
+  message?: string;
+  providerRequestId?: string;
+}): MetaApiError {
+  const codeNum = Number(params.code);
+  const statusNum = params.status ?? 0;
+  const isPost = (params.method ?? 'GET').toUpperCase() === 'POST';
+
+  if (params.isTimeout || (isPost && (statusNum === 0 || statusNum >= 500))) {
+    return {
+      category: 'AMBIGUOUS_WRITE',
+      code: String(params.code ?? 'AMBIGUOUS_WRITE'),
+      subcode: params.subcode ? String(params.subcode) : undefined,
+      isTransient: false,
+      userMessage:
+        'La conexión con Meta se interrumpió durante el envío. Se requiere reconciliación antes de reintentar.',
+      providerRequestId: params.providerRequestId,
+    };
+  }
+
+  const isAuth = statusNum === 401 || codeNum === 190;
+  if (isAuth) {
+    return {
+      category: 'AUTH',
+      code: String(params.code ?? statusNum),
+      subcode: params.subcode ? String(params.subcode) : undefined,
+      isTransient: false,
+      userMessage: 'Reconecta Facebook para renovar el acceso.',
+      providerRequestId: params.providerRequestId,
+    };
+  }
+
+  const isPermission =
+    statusNum === 403 || codeNum === 10 || codeNum === 200 || codeNum === 298 || codeNum === 803;
+  if (isPermission) {
+    return {
+      category: 'PERMISSION',
+      code: String(params.code ?? statusNum),
+      subcode: params.subcode ? String(params.subcode) : undefined,
+      isTransient: false,
+      userMessage: 'Esta Page ya no concede permiso para realizar esta acción.',
+      providerRequestId: params.providerRequestId,
+    };
+  }
+
+  const isRateLimit =
+    statusNum === 429 || codeNum === 4 || codeNum === 17 || codeNum === 32 || codeNum === 613;
+  if (isRateLimit) {
+    return {
+      category: 'RATE_LIMIT',
+      code: String(params.code ?? statusNum),
+      subcode: params.subcode ? String(params.subcode) : undefined,
+      isTransient: true,
+      userMessage: 'Meta limitó temporalmente las solicitudes; volveremos a intentarlo.',
+      providerRequestId: params.providerRequestId,
+    };
+  }
+
+  if (params.isTransient || statusNum >= 500) {
+    return {
+      category: 'TRANSIENT',
+      code: String(params.code ?? statusNum),
+      subcode: params.subcode ? String(params.subcode) : undefined,
+      isTransient: true,
+      userMessage: 'Fallo temporal en los servidores de Meta. Reintentando...',
+      providerRequestId: params.providerRequestId,
+    };
+  }
+
+  if (statusNum >= 400 && statusNum < 500) {
+    return {
+      category: 'VALIDATION',
+      code: String(params.code ?? statusNum),
+      subcode: params.subcode ? String(params.subcode) : undefined,
+      isTransient: false,
+      userMessage:
+        params.message || 'Meta rechazó la solicitud. Revisa el contenido y vuelve a intentarlo.',
+      providerRequestId: params.providerRequestId,
+    };
+  }
+
+  return {
+    category: 'UNKNOWN',
+    code: String(params.code ?? statusNum),
+    subcode: params.subcode ? String(params.subcode) : undefined,
+    isTransient: false,
+    userMessage: params.message || 'Ocurrió un error inesperado al comunicarse con Meta.',
+    providerRequestId: params.providerRequestId,
+  };
+}
+
+export const outboxEventStatuses = ['PENDING', 'PROCESSING', 'PUBLISHED', 'FAILED'] as const;
+export type OutboxEventStatus = (typeof outboxEventStatuses)[number];
+
+export const outboxEventTypes = [
+  'POST_PUBLISH',
+  'POST_COMMENT',
+  'POST_CANCEL',
+  'MEDIA_PROCESS',
+] as const;
+export type OutboxEventType = (typeof outboxEventTypes)[number];
+
+export interface PostPublishPayload {
+  postId: string;
+  revision: number;
+  scheduledFor: string | null;
+}
+
+export interface PostCommentPayload {
+  postId: string;
+  revision: number;
+}
+
+export interface PostCancelPayload {
+  postId: string;
+  revision: number;
+}
+
+export interface MediaProcessPayload {
+  mediaAssetId: string;
+  workspaceId: string;
+}
+
+export type OutboxPayload =
+  PostPublishPayload | PostCommentPayload | PostCancelPayload | MediaProcessPayload;
+
 export const jobIds = {
-  publish: (postId: string, revision: number) => `publish:${postId}:${revision}`,
-  process: (postId: string, revision: number) => `process:${postId}:${revision}`,
-  comment: (postId: string, revision: number) => `comment:${postId}:${revision}`,
+  processMedia: (mediaAssetId: string) => `media-process-${mediaAssetId}`,
+
+  publish: (postId: string, revision: number) => `publish-${postId}-${revision}`,
+  process: (postId: string, revision: number) => `process-${postId}-${revision}`,
+  comment: (postId: string, revision: number) => `comment-${postId}-${revision}`,
 };

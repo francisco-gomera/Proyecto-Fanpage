@@ -71,7 +71,7 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
     }
   }
 
-    const rawShown =
+  const rawShown =
     mode === 'history'
       ? posts.filter((p) => ['COMPLETED', 'PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status))
       : posts;
@@ -81,7 +81,9 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
     for (const p of rawShown) {
       const timeKey = p.scheduledFor
         ? new Date(p.scheduledFor).toISOString().slice(0, 16)
-        : (p.publishedAt ? new Date(p.publishedAt).toISOString().slice(0, 16) : 'notime');
+        : p.publishedAt
+          ? new Date(p.publishedAt).toISOString().slice(0, 16)
+          : 'notime';
       const gKey = p.mediaAsset?.originalName
         ? `media_${p.mediaAsset.originalName}_${timeKey}`
         : `msg_${p.message}_${timeKey}`;
@@ -105,7 +107,9 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
         rawPost: item,
       }));
 
-      const failedPages = group.filter((item) => ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(item.status));
+      const failedPages = group.filter((item) =>
+        ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(item.status),
+      );
       const allCompleted = group.every((item) => ['COMPLETED', 'PUBLISHED'].includes(item.status));
 
       let overallStatus = primary.status;
@@ -235,7 +239,12 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
                             href={pg.permalink}
                             target="_blank"
                             rel="noreferrer"
-                            style={{ color: '#2563eb', marginLeft: 2, textDecoration: 'none', fontWeight: 700 }}
+                            style={{
+                              color: '#2563eb',
+                              marginLeft: 2,
+                              textDecoration: 'none',
+                              fontWeight: 700,
+                            }}
                             title="Ver en Facebook"
                             onClick={(e) => e.stopPropagation()}
                           >
@@ -267,11 +276,15 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
                 <span className="muted">
                   {p.publishedAt
                     ? `Publicada el ${new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(p.publishedAt))}`
-                    : (p.scheduledFor
+                    : p.scheduledFor
                       ? `Programada: ${new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(p.scheduledFor))}`
-                      : 'Sin fecha')}
+                      : 'Sin fecha'}
                 </span>
-                <Link href={`/posts/${p.id}`} className="text-button" style={{ fontWeight: 600, color: '#4f46e5' }}>
+                <Link
+                  href={`/posts/${p.id}`}
+                  className="text-button"
+                  style={{ fontWeight: 600, color: '#4f46e5' }}
+                >
                   Ver detalle completo →
                 </Link>
               </div>
@@ -297,7 +310,8 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
                       }}
                     >
                       <span style={{ color: '#991b1b', fontWeight: 600 }}>
-                        ⚠️ Fallo en <strong>{failed.facebookPage?.name}</strong>: {failed.lastErrorMessage || 'Error en publicación'}
+                        ⚠️ Fallo en <strong>{failed.facebookPage?.name}</strong>:{' '}
+                        {failed.lastErrorMessage || 'Error en publicación'}
                       </span>
                       <div style={{ display: 'flex', gap: 6 }}>
                         <button
@@ -310,7 +324,11 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
                         </button>
                         <Link
                           className="btn secondary"
-                          style={{ fontSize: '0.72rem', padding: '3px 8px', textDecoration: 'none' }}
+                          style={{
+                            fontSize: '0.72rem',
+                            padding: '3px 8px',
+                            textDecoration: 'none',
+                          }}
                           href="/settings/facebook"
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -343,23 +361,35 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
                 style={{
                   fontSize: '0.75rem',
                   padding: '4px 10px',
-                  background: p.status === 'COMPLETED' ? '#ecfdf5' : (p.status.includes('FAILED') ? '#fef2f2' : '#eff6ff'),
-                  color: p.status === 'COMPLETED' ? '#047857' : (p.status.includes('FAILED') ? '#b91c1c' : '#1d4ed8'),
-                  border: `1px solid ${p.status === 'COMPLETED' ? '#a7f3d0' : (p.status.includes('FAILED') ? '#fecaca' : '#bfdbfe')}`,
+                  background:
+                    p.status === 'COMPLETED'
+                      ? '#ecfdf5'
+                      : p.status.includes('FAILED')
+                        ? '#fef2f2'
+                        : '#eff6ff',
+                  color:
+                    p.status === 'COMPLETED'
+                      ? '#047857'
+                      : p.status.includes('FAILED')
+                        ? '#b91c1c'
+                        : '#1d4ed8',
+                  border: `1px solid ${p.status === 'COMPLETED' ? '#a7f3d0' : p.status.includes('FAILED') ? '#fecaca' : '#bfdbfe'}`,
                   fontWeight: 700,
                 }}
               >
                 {p.pageCount > 1
-                  ? (p.failedPages.length > 0
+                  ? p.failedPages.length > 0
                     ? `⚠️ Error (${p.failedPages.length}/${p.pageCount})`
-                    : `✓ Completado (${p.pageCount} Pages)`)
+                    : `✓ Completado (${p.pageCount} Pages)`
                   : (label[p.status] ?? p.status)}
               </span>
             </div>
           </article>
         ))}
       </div>
-      {!groupedShown.length && !error && <div className="card">Todavía no hay publicaciones aquí.</div>}
+      {!groupedShown.length && !error && (
+        <div className="card">Todavía no hay publicaciones aquí.</div>
+      )}
     </>
   );
 }

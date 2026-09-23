@@ -2,6 +2,16 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+export type VideoMetadata = {
+  valid: boolean;
+  durationSec: number;
+  width?: number;
+  height?: number;
+  videoCodec?: string;
+  audioCodec?: string;
+  error?: string;
+};
+
 export function findFfmpeg(): string {
   const possiblePaths = [
     process.env.FFMPEG_PATH,
@@ -34,28 +44,55 @@ export function findFfprobe(): string {
   return 'ffprobe';
 }
 
-export async function getVideoMetadata(
-  inputPath: string,
-): Promise<{ durationSec: number; width?: number; height?: number }> {
+export async function validateAndExtractMetadata(inputPath: string): Promise<VideoMetadata> {
   const ffprobe = findFfprobe();
   const args = ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', inputPath];
 
   return new Promise((resolve) => {
     execFile(ffprobe, args, (err, stdout) => {
       if (err) {
-        return resolve({ durationSec: 0 });
+        return resolve({
+          valid: false,
+          durationSec: 0,
+          error: `Error al inspeccionar vídeo con ffprobe: ${err.message}`,
+        });
       }
       try {
         const data = JSON.parse(stdout);
         const durationSec = parseFloat(data.format?.duration || '0');
         const videoStream = data.streams?.find((s: any) => s.codec_type === 'video');
+        const audioStream = data.streams?.find((s: any) => s.codec_type === 'audio');
+
+        if (!videoStream) {
+          return resolve({
+            valid: false,
+            durationSec: 0,
+            error: 'El archivo no contiene un stream de vídeo válido.',
+          });
+        }
+
+        if (isNaN(durationSec) || durationSec <= 0) {
+          return resolve({
+            valid: false,
+            durationSec: 0,
+            error: 'La duración del vídeo no es válida.',
+          });
+        }
+
         resolve({
-          durationSec: isNaN(durationSec) ? 0 : durationSec,
-          width: videoStream?.width,
-          height: videoStream?.height,
+          valid: true,
+          durationSec,
+          width: videoStream.width,
+          height: videoStream.height,
+          videoCodec: videoStream.codec_name,
+          audioCodec: audioStream?.codec_name,
         });
-      } catch {
-        resolve({ durationSec: 0 });
+      } catch (e: any) {
+        resolve({
+          valid: false,
+          durationSec: 0,
+          error: `Metadatos de vídeo ilegibles: ${e.message}`,
+        });
       }
     });
   });
@@ -67,10 +104,6 @@ export async function extractWebpThumbnail(
   targetSeconds: number,
 ): Promise<void> {
   const ffmpeg = findFfmpeg();
-  // -ss seek to timestamp (50% of duration)
-  // -vframes 1 : single frame
-  // -vf scale='min(640,iw)':-2 : scale max 640px width, preserve aspect ratio and even dimensions
-  // -c:v libwebp -quality 80 : lightweight WebP image
   const args = [
     '-y',
     '-ss',
@@ -101,7 +134,6 @@ export async function extractWebpThumbnail(
 
 export async function optimizeVideo(inputPath: string, outputPath: string): Promise<void> {
   const ffmpeg = findFfmpeg();
-
   const args = [
     '-y',
     '-i',

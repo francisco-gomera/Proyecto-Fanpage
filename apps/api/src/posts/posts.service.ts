@@ -1,9 +1,11 @@
+import { OutboxService } from '../outbox/outbox.service';
 import {
   BadRequestException,
   ConflictException,
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   createPostBatchSchema,
@@ -23,6 +25,7 @@ export class PostsService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(SchedulingService) private readonly scheduling: SchedulingService,
     @Inject(OBJECT_STORAGE) private readonly storage: ObjectStoragePort,
+    @Optional() @Inject(OutboxService) private readonly outbox?: OutboxService,
   ) {}
   private include = {
     facebookPage: {
@@ -83,21 +86,43 @@ export class PostsService {
     const value = createPostSchema.parse(input);
     await this.dependencies(workspaceId, value.facebookPageId, value.mediaAssetId);
     const scheduledFor = this.validateDate(value.scheduledFor);
-    const post = await this.prisma.scheduledPost.create({
-      data: {
-        workspaceId,
-        facebookPageId: value.facebookPageId,
-        mediaAssetId: value.mediaAssetId,
-        message: value.message,
-        firstComment: value.firstComment,
-        scheduledFor,
-        timezone: value.timezone,
-        status: scheduledFor ? 'SCHEDULED' : 'DRAFT',
-      },
-      include: this.include,
+    const post = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.scheduledPost.create({
+        data: {
+          workspaceId,
+          facebookPageId: value.facebookPageId,
+          mediaAssetId: value.mediaAssetId,
+          message: value.message,
+          firstComment: value.firstComment,
+          scheduledFor,
+          timezone: value.timezone,
+          status: scheduledFor ? 'SCHEDULED' : 'DRAFT',
+        },
+        include: this.include,
+      });
+
+      await this.audit(userId, workspaceId, 'post.created', created.id, tx);
+
+      if (scheduledFor && this.outbox) {
+        await this.outbox.createEvent(tx, {
+          eventType: 'POST_PUBLISH',
+          aggregateType: 'ScheduledPost',
+          aggregateId: created.id,
+          payload: {
+            postId: created.id,
+            revision: created.revision,
+            scheduledFor: scheduledFor.toISOString(),
+          },
+          scheduledFor,
+        });
+      }
+      return created;
     });
-    await this.audit(userId, workspaceId, 'post.created', post.id);
-    if (scheduledFor) await this.scheduling.enqueue(post.id, post.revision, scheduledFor);
+
+    if (scheduledFor) {
+      this.outbox?.notifyRelay();
+      await this.scheduling.enqueue(post.id, post.revision, scheduledFor).catch(() => {});
+    }
     return post;
   }
   async createBatch(userId: string, workspaceId: string, input: CreatePostBatchInput) {
@@ -116,7 +141,11 @@ export class PostsService {
         select: { id: true },
       }),
       this.prisma.mediaAsset.findFirst({
-        where: { id: value.mediaAssetId, workspaceId, status: 'VALIDATED' },
+        where: {
+          id: value.mediaAssetId,
+          workspaceId,
+          status: { in: ['VALIDATED', 'UPLOADED', 'PROCESSING'] },
+        },
       }),
     ]);
     if (pages.length !== value.facebookPageIds.length) {
@@ -124,30 +153,56 @@ export class PostsService {
     }
     if (!media) throw new BadRequestException('Media is not validated in this workspace');
 
-    const posts = await this.prisma.$transaction(
-      value.facebookPageIds.map((facebookPageId) =>
-        this.prisma.scheduledPost.create({
-          data: {
-            workspaceId,
-            facebookPageId,
-            mediaAssetId: value.mediaAssetId,
-            message: value.message,
-            firstComment: value.firstComment,
-            scheduledFor,
-            timezone: value.timezone,
-            status: value.publishNow ? 'QUEUED' : 'SCHEDULED',
-          },
-          include: this.include,
-        }),
-      ),
-    );
+    const posts = await this.prisma.$transaction(async (tx) => {
+      const createdPosts = await Promise.all(
+        value.facebookPageIds.map((facebookPageId) =>
+          tx.scheduledPost.create({
+            data: {
+              workspaceId,
+              facebookPageId,
+              mediaAssetId: value.mediaAssetId,
+              message: value.message,
+              firstComment: value.firstComment,
+              scheduledFor,
+              timezone: value.timezone,
+              status: value.publishNow ? 'QUEUED' : 'SCHEDULED',
+            },
+            include: this.include,
+          }),
+        ),
+      );
 
-    await Promise.all(
-      posts.map((post) => this.audit(userId, workspaceId, 'post.created', post.id)),
-    );
+      await Promise.all(
+        createdPosts.map((post) => this.audit(userId, workspaceId, 'post.created', post.id, tx)),
+      );
+
+      if (this.outbox) {
+        await Promise.all(
+          createdPosts.map((post) =>
+            this.outbox!.createEvent(tx, {
+              eventType: 'POST_PUBLISH',
+              aggregateType: 'ScheduledPost',
+              aggregateId: post.id,
+              payload: {
+                postId: post.id,
+                revision: post.revision,
+                scheduledFor: value.publishNow ? null : scheduledFor.toISOString(),
+              },
+              scheduledFor: value.publishNow ? new Date() : scheduledFor,
+            }),
+          ),
+        );
+      }
+
+      return createdPosts;
+    });
+
+    this.outbox?.notifyRelay();
     await Promise.all(
       posts.map((post) =>
-        this.scheduling.enqueue(post.id, post.revision, value.publishNow ? null : scheduledFor),
+        this.scheduling
+          .enqueue(post.id, post.revision, value.publishNow ? null : scheduledFor)
+          .catch(() => {}),
       ),
     );
     return { posts, count: posts.length };
@@ -252,7 +307,10 @@ export class PostsService {
   async update(userId: string, workspaceId: string, id: string, input: unknown) {
     const existing = await this.get(workspaceId, id);
     if (!['DRAFT', 'SCHEDULED', 'PUBLISH_FAILED', 'COMMENT_FAILED'].includes(existing.status))
-      throw new ConflictException('Post can no longer be edited');
+      throw new ConflictException('La publicación ya no se puede editar en su estado actual.');
+    if (existing.facebookObjectId)
+      throw new ConflictException('No se puede editar una publicación ya enviada a Facebook.');
+
     const value = updatePostSchema.parse(input);
     const pageId = value.facebookPageId ?? existing.facebookPageId;
     const mediaId = value.mediaAssetId ?? existing.mediaAssetId;
@@ -263,8 +321,15 @@ export class PostsService {
       value.scheduledFor === undefined
         ? existing.scheduledFor
         : this.validateDate(value.scheduledFor);
-    const post = await this.prisma.scheduledPost.update({
-      where: { id },
+
+    const updated = await this.prisma.scheduledPost.updateMany({
+      where: {
+        id,
+        workspaceId,
+        revision: existing.revision,
+        status: { in: ['DRAFT', 'SCHEDULED', 'PUBLISH_FAILED', 'COMMENT_FAILED'] },
+        facebookObjectId: null,
+      },
       data: {
         ...value,
         scheduledFor,
@@ -273,29 +338,85 @@ export class PostsService {
         lastErrorCode: null,
         lastErrorMessage: null,
       },
-      include: this.include,
     });
+
+    if (updated.count !== 1) {
+      throw new ConflictException('El estado cambió concurrentemente. Actualiza la página.');
+    }
+
     if (scheduledFor) await this.scheduling.enqueue(id, revision, scheduledFor);
     await this.audit(userId, workspaceId, 'post.updated', id);
-    return post;
+    return this.get(workspaceId, id);
   }
   async remove(userId: string, workspaceId: string, id: string) {
     const post = await this.get(workspaceId, id);
-    if (post.facebookObjectId) throw new ConflictException('Published posts cannot be deleted');
+    if (post.facebookObjectId) {
+      throw new ConflictException('Las publicaciones enviadas a Facebook no se pueden eliminar.');
+    }
+    if (['PUBLISHING', 'PROCESSING_MEDIA', 'PUBLISH_UNKNOWN'].includes(post.status)) {
+      throw new ConflictException('La publicación está en proceso y no se puede eliminar.');
+    }
+
+    if (post.status === 'DRAFT') {
+      const deleted = await this.prisma.scheduledPost.deleteMany({
+        where: {
+          id,
+          workspaceId,
+          revision: post.revision,
+          status: 'DRAFT',
+          facebookObjectId: null,
+        },
+      });
+      if (deleted.count !== 1) {
+        throw new ConflictException('El borrador cambió concurrentemente. Actualiza la página.');
+      }
+      await this.audit(userId, workspaceId, 'post.deleted', id);
+      return { ok: true, deleted: true };
+    }
+
+    // Operational posts: soft cancellation via Compare-and-Swap
+    const updated = await this.prisma.scheduledPost.updateMany({
+      where: {
+        id,
+        workspaceId,
+        revision: post.revision,
+        status: { in: ['SCHEDULED', 'QUEUED', 'PUBLISH_FAILED', 'COMMENT_FAILED'] },
+        facebookObjectId: null,
+      },
+      data: {
+        status: 'CANCELLED',
+        revision: { increment: 1 },
+        cancelledAt: new Date(),
+      },
+    });
+
+    if (updated.count !== 1) {
+      throw new ConflictException(
+        'El estado de la publicación cambió concurrentemente. Actualiza la página.',
+      );
+    }
+
     await this.scheduling.cancel(id, post.revision);
-    await this.prisma.scheduledPost.delete({ where: { id } });
-    await this.audit(userId, workspaceId, 'post.deleted', id);
-    return { ok: true };
+    await this.audit(userId, workspaceId, 'post.cancelled', id);
+    return { ok: true, deleted: false };
   }
+
   async schedule(userId: string, workspaceId: string, id: string, scheduledForInput?: string) {
     const post = await this.get(workspaceId, id);
-    if (!['DRAFT', 'SCHEDULED', 'PUBLISH_FAILED'].includes(post.status))
-      throw new ConflictException();
+    if (!['DRAFT', 'SCHEDULED', 'PUBLISH_FAILED'].includes(post.status) || post.facebookObjectId) {
+      throw new ConflictException('No se puede programar en el estado actual.');
+    }
     const scheduledFor = this.validateDate(scheduledForInput ?? post.scheduledFor?.toISOString());
     if (!scheduledFor) throw new BadRequestException('scheduledFor is required');
-    await this.scheduling.cancel(id, post.revision);
-    const updated = await this.prisma.scheduledPost.update({
-      where: { id },
+
+    const updated = await this.prisma.scheduledPost.updateMany({
+      where: {
+        id,
+        workspaceId,
+        revision: post.revision,
+        status: { in: ['DRAFT', 'SCHEDULED', 'PUBLISH_FAILED'] },
+        facebookObjectId: null,
+      },
       data: {
         scheduledFor,
         status: 'SCHEDULED',
@@ -304,17 +425,44 @@ export class PostsService {
         lastErrorMessage: null,
       },
     });
-    await this.scheduling.enqueue(id, updated.revision, scheduledFor);
+
+    if (updated.count !== 1) {
+      throw new ConflictException(
+        'El estado cambió concurrentemente. Actualiza e intenta de nuevo.',
+      );
+    }
+
+    const revision = post.revision + 1;
+    if (this.outbox) {
+      await this.outbox.createEvent(this.prisma, {
+        eventType: 'POST_PUBLISH',
+        aggregateType: 'ScheduledPost',
+        aggregateId: id,
+        payload: { postId: id, revision, scheduledFor: scheduledFor.toISOString() },
+        scheduledFor,
+      });
+      this.outbox.notifyRelay();
+    }
+    await this.scheduling.cancel(id, post.revision);
+    await this.scheduling.enqueue(id, revision, scheduledFor).catch(() => {});
     await this.audit(userId, workspaceId, 'post.scheduled', id);
-    return updated;
+    return this.get(workspaceId, id);
   }
+
   async publishNow(userId: string, workspaceId: string, id: string) {
     const post = await this.get(workspaceId, id);
-    if (!['DRAFT', 'SCHEDULED', 'PUBLISH_FAILED'].includes(post.status))
-      throw new ConflictException();
-    await this.scheduling.cancel(id, post.revision);
-    const updated = await this.prisma.scheduledPost.update({
-      where: { id },
+    if (!['DRAFT', 'SCHEDULED', 'PUBLISH_FAILED'].includes(post.status) || post.facebookObjectId) {
+      throw new ConflictException('No se puede publicar de inmediato en el estado actual.');
+    }
+
+    const updated = await this.prisma.scheduledPost.updateMany({
+      where: {
+        id,
+        workspaceId,
+        revision: post.revision,
+        status: { in: ['DRAFT', 'SCHEDULED', 'PUBLISH_FAILED'] },
+        facebookObjectId: null,
+      },
       data: {
         scheduledFor: new Date(),
         status: 'QUEUED',
@@ -323,14 +471,50 @@ export class PostsService {
         lastErrorMessage: null,
       },
     });
-    await this.scheduling.enqueue(id, updated.revision, null);
+
+    if (updated.count !== 1) {
+      throw new ConflictException(
+        'El estado de la publicación cambió concurrentemente. Actualiza la página.',
+      );
+    }
+
+    const revision = post.revision + 1;
+    if (this.outbox) {
+      await this.outbox.createEvent(this.prisma, {
+        eventType: 'POST_PUBLISH',
+        aggregateType: 'ScheduledPost',
+        aggregateId: id,
+        payload: { postId: id, revision, scheduledFor: null },
+        scheduledFor: new Date(),
+      });
+      this.outbox.notifyRelay();
+    }
+    await this.scheduling.cancel(id, post.revision);
+    await this.scheduling.enqueue(id, revision, null).catch(() => {});
     await this.audit(userId, workspaceId, 'post.publish_now', id);
-    return updated;
+    return this.get(workspaceId, id);
   }
+
   async cancel(userId: string, workspaceId: string, id: string, cancelAllPages = false) {
     const post = await this.get(workspaceId, id);
-    if (!['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISH_FAILED', 'COMMENT_FAILED'].includes(post.status))
-      throw new ConflictException('Esta publicación no se puede cancelar');
+    if (post.status === 'PUBLISHING') {
+      throw new ConflictException(
+        'La publicación se está enviando a Facebook en este instante y no puede cancelarse.',
+      );
+    }
+    if (
+      ['PUBLISHED', 'COMPLETED', 'PUBLISH_UNKNOWN'].includes(post.status) ||
+      post.facebookObjectId
+    ) {
+      throw new ConflictException(
+        'La publicación ya fue realizada o está en proceso de verificación.',
+      );
+    }
+    if (
+      !['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISH_FAILED', 'COMMENT_FAILED'].includes(post.status)
+    ) {
+      throw new ConflictException('Esta publicación no se puede cancelar en su estado actual.');
+    }
 
     const postsToCancel =
       cancelAllPages && post.mediaAssetId
@@ -339,39 +523,51 @@ export class PostsService {
               mediaAssetId: post.mediaAssetId,
               workspaceId,
               status: { in: ['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISH_FAILED', 'COMMENT_FAILED'] },
+              facebookObjectId: null,
             },
           })
         : [post];
 
-    const postIdsToCancel = postsToCancel.map((p) => p.id);
+    let successfulCancels = 0;
+    const cancelledPostIds: string[] = [];
 
-    // 1. Cancel scheduling jobs
     for (const p of postsToCancel) {
-      await this.scheduling.cancel(p.id, p.revision);
-      await this.audit(userId, workspaceId, 'post.cancelled', p.id);
-    }
-
-    // 2. Clean up media from R2 (video and thumbnail)
-    if (post.mediaAssetId) {
-      await this.cleanupCancelledMediaAsset(post.mediaAssetId, postIdsToCancel);
-    }
-
-    // 3. Delete the post record(s) from database so they do not remain in the calendar or system
-    await this.prisma.scheduledPost.deleteMany({
-      where: { id: { in: postIdsToCancel } },
-    });
-
-    // 4. If no more posts reference the mediaAsset, remove the mediaAsset record as well
-    if (post.mediaAssetId) {
-      const remaining = await this.prisma.scheduledPost.count({
-        where: { mediaAssetId: post.mediaAssetId },
+      const updated = await this.prisma.scheduledPost.updateMany({
+        where: {
+          id: p.id,
+          workspaceId,
+          revision: p.revision,
+          status: { in: ['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISH_FAILED', 'COMMENT_FAILED'] },
+          facebookObjectId: null,
+        },
+        data: {
+          status: 'CANCELLED',
+          revision: { increment: 1 },
+          cancelledAt: new Date(),
+          lastErrorMessage: 'Cancelado por el usuario',
+        },
       });
-      if (remaining === 0) {
-        await this.prisma.mediaAsset.delete({ where: { id: post.mediaAssetId } }).catch(() => {});
+
+      if (updated.count === 1) {
+        successfulCancels++;
+        cancelledPostIds.push(p.id);
+        await this.scheduling.cancel(p.id, p.revision);
+        await this.audit(userId, workspaceId, 'post.cancelled', p.id);
       }
     }
 
-    return { ok: true, cancelledCount: postsToCancel.length, deleted: true };
+    if (!cancelAllPages && successfulCancels === 0) {
+      throw new ConflictException(
+        'El estado cambió antes de cancelar (posiblemente comenzó a publicarse). Actualiza la página.',
+      );
+    }
+
+    // Clean up media in R2 if all remaining posts are cancelled/deleted
+    if (post.mediaAssetId && cancelledPostIds.length > 0) {
+      await this.cleanupCancelledMediaAsset(post.mediaAssetId, cancelledPostIds);
+    }
+
+    return { ok: true, cancelledCount: successfulCancels, deleted: false };
   }
 
   reschedule(userId: string, workspaceId: string, id: string, value: string) {
@@ -407,6 +603,16 @@ export class PostsService {
     });
     if (updated.count !== 1) throw new ConflictException('El estado cambió. Actualiza el detalle.');
     const revision = post.revision + 1;
+    if (this.outbox) {
+      await this.outbox.createEvent(this.prisma, {
+        eventType: 'POST_PUBLISH',
+        aggregateType: 'ScheduledPost',
+        aggregateId: id,
+        payload: { postId: id, revision, scheduledFor: null },
+        scheduledFor: new Date(),
+      });
+      this.outbox.notifyRelay();
+    }
     try {
       await this.scheduling.enqueue(id, revision, null);
     } catch (error) {
@@ -454,6 +660,16 @@ export class PostsService {
     if (updated.count !== 1) throw new ConflictException('El estado cambió. Actualiza el detalle.');
     // A failed job remains in Redis; a new revision gives the manual retry a new job ID.
     const revision = post.revision + 1;
+    if (this.outbox) {
+      await this.outbox.createEvent(this.prisma, {
+        eventType: 'POST_COMMENT',
+        aggregateType: 'ScheduledPost',
+        aggregateId: id,
+        payload: { postId: id, revision },
+        scheduledFor: new Date(),
+      });
+      this.outbox.notifyRelay();
+    }
     try {
       await this.scheduling.enqueueComment(id, revision);
     } catch (error) {
@@ -588,8 +804,14 @@ export class PostsService {
     }
     return updated;
   }
-  private audit(actorUserId: string, workspaceId: string, action: string, entityId: string) {
-    return this.prisma.auditEvent.create({
+  private audit(
+    actorUserId: string,
+    workspaceId: string,
+    action: string,
+    entityId: string,
+    db: any = this.prisma,
+  ) {
+    return db.auditEvent.create({
       data: { actorUserId, workspaceId, action, entityType: 'ScheduledPost', entityId },
     });
   }

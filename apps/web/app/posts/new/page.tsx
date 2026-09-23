@@ -8,7 +8,10 @@ import { api, uploadDirect } from '../../../lib/api';
 import { supportedTimeZones, timeZoneLabel, zonedDateTimeToUtc } from '../../../lib/timezones';
 
 type PublishAction = 'now' | 'schedule';
-type BatchResponse = { count: number; posts?: Array<{ id: string; scheduledFor?: string | null; status?: string }> };
+type BatchResponse = {
+  count: number;
+  posts?: Array<{ id: string; scheduledFor?: string | null; status?: string }>;
+};
 
 const regionNames: Record<string, string> = {
   Africa: 'África',
@@ -164,7 +167,9 @@ export default function Composer() {
         return;
       }
       if (new Date(utcIso).getTime() <= Date.now()) {
-        setStatus('No se puede programar una publicación en una fecha u hora pasada. Selecciona una hora futura.');
+        setStatus(
+          'No se puede programar una publicación en una fecha u hora pasada. Selecciona una hora futura.',
+        );
         return;
       }
     }
@@ -234,7 +239,9 @@ export default function Composer() {
 
       setSucceeded(true);
       const firstPost = result.posts?.[0];
-      const targetDate = firstPost?.scheduledFor || (publishNow ? new Date().toISOString() : zonedDateTimeToUtc(date, timezone));
+      const targetDate =
+        firstPost?.scheduledFor ||
+        (publishNow ? new Date().toISOString() : zonedDateTimeToUtc(date, timezone));
       const highlightParam = firstPost?.id ? `&highlight=${firstPost.id}` : '';
 
       setStatus(
@@ -244,7 +251,9 @@ export default function Composer() {
       );
 
       setTimeout(() => {
-        router.push(`/calendar?date=${encodeURIComponent(new Date(targetDate).toISOString())}${highlightParam}`);
+        router.push(
+          `/calendar?date=${encodeURIComponent(new Date(targetDate).toISOString())}${highlightParam}`,
+        );
       }, 700);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'No se pudo guardar la publicación.');
@@ -342,13 +351,38 @@ export default function Composer() {
             </p>
           </label>
           {file && (
-            <div style={{ marginTop: 8, marginBottom: 8, fontSize: 13, color: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div
+              style={{
+                marginTop: 8,
+                marginBottom: 8,
+                fontSize: 13,
+                color: 'var(--muted)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
               <span>Tamaño original: {(file.size / (1024 * 1024)).toFixed(1)} MB</span>
               {file.type.startsWith('video/') && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2, background: 'linear-gradient(135deg, #eef2ff 0%, #eff6ff 100%)', color: '#3730a3', padding: '10px 14px', borderRadius: 10, border: '1px solid #c7d2fe', fontWeight: 650, marginTop: 2, fontSize: 12 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                    background: 'linear-gradient(135deg, #eef2ff 0%, #eff6ff 100%)',
+                    color: '#3730a3',
+                    padding: '10px 14px',
+                    borderRadius: 10,
+                    border: '1px solid #c7d2fe',
+                    fontWeight: 650,
+                    marginTop: 2,
+                    fontSize: 12,
+                  }}
+                >
                   <span>⚡ Optimización automática activa</span>
                   <span style={{ fontSize: 11, fontWeight: 500, color: '#4f46e5' }}>
-                    Compresión inteligente a MP4 (H.264 / CRF 23) para ahorrar espacio en R2 y publicar al instante en Facebook.
+                    Compresión inteligente a MP4 (H.264 / CRF 23) para ahorrar espacio en R2 y
+                    publicar al instante en Facebook.
                   </span>
                 </div>
               )}
@@ -361,17 +395,46 @@ export default function Composer() {
             <video className="preview" src={preview} controls />
           )}
           {(busy || progress > 0) && (
-            <div style={{ marginTop: 14, padding: 12, background: 'var(--panel-2, #f8fafc)', borderRadius: 10, border: '1px solid var(--border, #e2e8f0)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontSize: 13, fontWeight: 600 }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--ink)' }}>
+            <div
+              style={{
+                marginTop: 14,
+                padding: 12,
+                background: 'var(--panel-2, #f8fafc)',
+                borderRadius: 10,
+                border: '1px solid var(--border, #e2e8f0)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: 6,
+                  fontSize: 13,
+                  fontWeight: 600,
+                }}
+              >
+                <span
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--ink)' }}
+                >
                   {file?.type.startsWith('video/') ? '🎬' : '📷'}
                   {progress < 100
-                    ? (file?.type.startsWith('video/') ? 'Subiendo video a R2…' : 'Subiendo imagen…')
+                    ? file?.type.startsWith('video/')
+                      ? 'Subiendo video a R2…'
+                      : 'Subiendo imagen…'
                     : 'Procesando archivo…'}
                 </span>
                 <span style={{ color: '#4f46e5', fontWeight: 700 }}>{progress}%</span>
               </div>
-              <div style={{ width: '100%', height: 8, background: '#e2e8f0', borderRadius: 99, overflow: 'hidden' }}>
+              <div
+                style={{
+                  width: '100%',
+                  height: 8,
+                  background: '#e2e8f0',
+                  borderRadius: 99,
+                  overflow: 'hidden',
+                }}
+              >
                 <div
                   style={{
                     width: `${progress}%`,
@@ -382,9 +445,18 @@ export default function Composer() {
                   }}
                 />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 11, color: '#64748b' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  marginTop: 6,
+                  fontSize: 11,
+                  color: '#64748b',
+                }}
+              >
                 <span>
-                  {file ? ((file.size * (progress / 100)) / (1024 * 1024)).toFixed(1) : 0} MB de {file ? (file.size / (1024 * 1024)).toFixed(1) : 0} MB
+                  {file ? ((file.size * (progress / 100)) / (1024 * 1024)).toFixed(1) : 0} MB de{' '}
+                  {file ? (file.size / (1024 * 1024)).toFixed(1) : 0} MB
                 </span>
                 <span>{progress === 100 ? '¡Carga completa!' : 'Transfiriendo...'}</span>
               </div>
@@ -464,17 +536,47 @@ export default function Composer() {
             </div>
             {status && !succeeded && <div className="error">{status}</div>}
             {busy && (
-              <div style={{ margin: '16px 0', padding: 14, background: '#eff6ff', borderRadius: 10, border: '1px solid #bfdbfe' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontSize: 13, fontWeight: 600, color: '#1e3a8a' }}>
+              <div
+                style={{
+                  margin: '16px 0',
+                  padding: 14,
+                  background: '#eff6ff',
+                  borderRadius: 10,
+                  border: '1px solid #bfdbfe',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: 6,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: '#1e3a8a',
+                  }}
+                >
                   <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <span style={{ display: 'inline-block' }}>{progress < 100 ? '🚀' : '✨'}</span>
                     {progress < 100
-                      ? (file?.type.startsWith('video/') ? 'Subiendo video a Cloudflare R2…' : 'Subiendo imagen…')
+                      ? file?.type.startsWith('video/')
+                        ? 'Subiendo video a Cloudflare R2…'
+                        : 'Subiendo imagen…'
                       : 'Guardando y preparando publicación…'}
                   </span>
-                  <span style={{ color: '#1d4ed8', fontWeight: 700, fontSize: 14 }}>{progress}%</span>
+                  <span style={{ color: '#1d4ed8', fontWeight: 700, fontSize: 14 }}>
+                    {progress}%
+                  </span>
                 </div>
-                <div style={{ width: '100%', height: 10, background: '#dbeafe', borderRadius: 99, overflow: 'hidden' }}>
+                <div
+                  style={{
+                    width: '100%',
+                    height: 10,
+                    background: '#dbeafe',
+                    borderRadius: 99,
+                    overflow: 'hidden',
+                  }}
+                >
                   <div
                     style={{
                       width: `${progress}%`,
@@ -485,11 +587,24 @@ export default function Composer() {
                     }}
                   />
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 11, color: '#4f46e5' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    marginTop: 6,
+                    fontSize: 11,
+                    color: '#4f46e5',
+                  }}
+                >
                   <span>
-                    {file ? ((file.size * (progress / 100)) / (1024 * 1024)).toFixed(1) : 0} MB de {file ? (file.size / (1024 * 1024)).toFixed(1) : 0} MB
+                    {file ? ((file.size * (progress / 100)) / (1024 * 1024)).toFixed(1) : 0} MB de{' '}
+                    {file ? (file.size / (1024 * 1024)).toFixed(1) : 0} MB
                   </span>
-                  <span>{progress === 100 ? 'Configurando agenda...' : 'Por favor no cierres la ventana'}</span>
+                  <span>
+                    {progress === 100
+                      ? 'Configurando agenda...'
+                      : 'Por favor no cierres la ventana'}
+                  </span>
                 </div>
               </div>
             )}

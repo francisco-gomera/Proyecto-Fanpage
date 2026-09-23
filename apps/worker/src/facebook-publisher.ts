@@ -1,11 +1,15 @@
 import { createHmac } from 'node:crypto';
+import { classifyMetaError } from '@fanpage/contracts';
+
 export type PublishedObject = {
   objectId: string;
   postId?: string;
   providerRequestId?: string;
   processingRequired: boolean;
 };
+
 export type VideoProcessingStatus = 'PROCESSING' | 'READY' | 'ERROR';
+
 export interface FacebookPublisher {
   publishPhoto(input: {
     pageId: string;
@@ -26,14 +30,23 @@ export interface FacebookPublisher {
     message: string;
   }): Promise<{ commentId: string }>;
   getPermalink(input: { objectId: string; token: string }): Promise<string | null>;
+  reconcilePublishedPost(input: {
+    pageId: string;
+    token: string;
+    type: 'IMAGE' | 'VIDEO';
+    message: string;
+  }): Promise<PublishedObject | null>;
 }
+
 export class MetaFacebookPublisher implements FacebookPublisher {
   private get base() {
     return `https://graph.facebook.com/${process.env.META_GRAPH_API_VERSION}`;
   }
+
   private proof(t: string) {
     return createHmac('sha256', process.env.META_APP_SECRET!).update(t).digest('hex');
   }
+
   private async call<T>(
     path: string,
     token: string,
@@ -43,6 +56,7 @@ export class MetaFacebookPublisher implements FacebookPublisher {
     const url = new URL(`${this.base}/${path}`);
     url.searchParams.set('access_token', token);
     url.searchParams.set('appsecret_proof', this.proof(token));
+
     type GraphResult = T & {
       error?: {
         message?: string;
@@ -52,20 +66,25 @@ export class MetaFacebookPublisher implements FacebookPublisher {
         fbtrace_id?: string;
       };
     };
-    const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
 
-    // Micro-pacing with jitter to avoid simultaneous millisecond socket spikes on Windows Winsock
+    const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+    const isPost = method.toUpperCase() === 'POST';
+
+    // Micro-pacing with jitter on live environment
     if (!isTest) {
       const initialJitter = Math.floor(Math.random() * 80) + 20;
       await new Promise((resolve) => setTimeout(resolve, initialJitter));
     }
 
+    // Retries: GET (idempotent reads) up to 3 attempts with backoff.
+    // POST (mutating write): strictly 1 attempt; if connection breaks mid-flight,
+    // classify as AMBIGUOUS_WRITE to trigger reconciliation rather than blind duplicate posts.
+    const maxAttempts = isPost ? 1 : 3;
     let response: Response | undefined;
     let result: GraphResult | undefined;
-    let lastFailure: unknown;
+    let lastNetworkError: unknown;
 
-    // Retry up to 5 times with exponential backoff & jitter for transient network or Meta errors
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         response = await fetch(url, {
           method,
@@ -74,61 +93,116 @@ export class MetaFacebookPublisher implements FacebookPublisher {
         });
         result = (await response.json()) as GraphResult;
 
-        // If Meta returned a transient rate limit or 5xx server error, wait and retry
-        if (result?.error?.is_transient || response.status === 429 || response.status >= 500) {
-          if (attempt < 4 && !isTest) {
-            const delay = Math.floor(300 * Math.pow(1.8, attempt)) + Math.floor(Math.random() * 200);
+        // If Meta returned a transient rate limit (429) or transient 5xx on a GET request
+        if (
+          !isPost &&
+          (result?.error?.is_transient || response.status === 429 || response.status >= 500)
+        ) {
+          if (attempt < maxAttempts - 1 && !isTest) {
+            const delay =
+              Math.floor(300 * Math.pow(1.8, attempt)) + Math.floor(Math.random() * 200);
             await new Promise((resolve) => setTimeout(resolve, delay));
             continue;
           }
         }
 
-        lastFailure = undefined;
+        lastNetworkError = undefined;
         break;
       } catch (failure) {
-        lastFailure = failure;
-        if (attempt < 4) {
-          const delay = isTest ? 0 : Math.floor(250 * Math.pow(1.8, attempt)) + Math.floor(Math.random() * 200);
+        lastNetworkError = failure;
+        if (!isPost && attempt < maxAttempts - 1) {
+          const delay = isTest
+            ? 0
+            : Math.floor(250 * Math.pow(1.8, attempt)) + Math.floor(Math.random() * 200);
           await new Promise((resolve) => setTimeout(resolve, delay));
           continue;
         }
       }
     }
 
-    if (lastFailure) {
-      const failure = lastFailure;
-      const cause = failure instanceof Error ? failure.cause : undefined;
+    // Network timeout or socket disconnection
+    if (lastNetworkError) {
+      const cause = lastNetworkError instanceof Error ? lastNetworkError.cause : undefined;
       const rawCode =
         cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
       const code =
         typeof rawCode === 'string' && /^[A-Z0-9_]+$/.test(rawCode)
           ? rawCode
           : 'META_NETWORK_ERROR';
-      // Never include the request URL: it carries the Page token and appsecret_proof.
+
+      if (isPost) {
+        // Network severed during POST: result is unknown and could have created a post on Meta
+        const classified = classifyMetaError({ isTimeout: true, method: 'POST', code });
+        throw Object.assign(new Error(classified.userMessage), {
+          code: 'AMBIGUOUS_WRITE',
+          category: 'AMBIGUOUS_WRITE',
+          retryable: false,
+          originalCode: code,
+        });
+      }
+
       throw Object.assign(new Error(`No se pudo completar la conexión con Meta (${code}).`), {
         code,
+        category: 'TRANSIENT',
         retryable: true,
       });
     }
-    if (!response.ok || result.error) {
-      const error = new Error(result.error?.message ?? 'Meta request failed') as Error & {
-        meta?: unknown;
-        retryable?: boolean;
-        code?: string;
-      };
-      error.code = String(result.error?.code ?? response.status);
-      error.meta = {
-        code: result.error?.code,
-        subcode: result.error?.error_subcode,
-        requestId: result.error?.fbtrace_id,
-      };
-      error.retryable = Boolean(
-        result.error?.is_transient || response.status === 429 || response.status >= 500,
-      );
-      throw error;
+
+    if (!response || !result) {
+      if (isPost) {
+        throw Object.assign(new Error('Respuesta ambigua al enviar publicación a Meta.'), {
+          code: 'AMBIGUOUS_WRITE',
+          category: 'AMBIGUOUS_WRITE',
+          retryable: false,
+        });
+      }
+      throw Object.assign(new Error('No se pudo completar la conexión con Meta.'), {
+        code: 'META_NETWORK_ERROR',
+        category: 'TRANSIENT',
+        retryable: true,
+      });
     }
-    return result;
+
+    if (!response.ok || result.error) {
+      const errorMeta = result.error;
+      const classified = classifyMetaError({
+        status: response.status,
+        code: errorMeta?.code,
+        subcode: errorMeta?.error_subcode,
+        isTransient: Boolean(errorMeta?.is_transient),
+        method,
+        message: errorMeta?.message,
+        providerRequestId: errorMeta?.fbtrace_id,
+      });
+
+      const err = new Error(classified.userMessage) as Error & {
+        code: string;
+        category: string;
+        retryable: boolean;
+        meta: unknown;
+      };
+      err.code = classified.code ?? String(response.status);
+      err.category = classified.category;
+      err.retryable = classified.isTransient;
+      err.meta = {
+        code: errorMeta?.code,
+        subcode: errorMeta?.error_subcode,
+        requestId: errorMeta?.fbtrace_id,
+      };
+
+      // 5xx on POST is treated as ambiguous write to prevent double-posting
+      if (isPost && response.status >= 500) {
+        err.category = 'AMBIGUOUS_WRITE';
+        err.code = 'AMBIGUOUS_WRITE';
+        err.retryable = false;
+      }
+
+      throw err;
+    }
+
+    return result as T;
   }
+
   async publishPhoto(i: { pageId: string; token: string; mediaUrl: string; message: string }) {
     const r = await this.call<{ id: string; post_id?: string }>(
       `${i.pageId}/photos`,
@@ -138,6 +212,7 @@ export class MetaFacebookPublisher implements FacebookPublisher {
     );
     return { objectId: r.id, postId: r.post_id, processingRequired: false };
   }
+
   async publishVideo(i: { pageId: string; token: string; mediaUrl: string; message: string }) {
     const r = await this.call<{ id: string }>(`${i.pageId}/videos`, i.token, 'POST', {
       file_url: i.mediaUrl,
@@ -145,6 +220,7 @@ export class MetaFacebookPublisher implements FacebookPublisher {
     });
     return { objectId: r.id, processingRequired: true };
   }
+
   async getVideoStatus(i: { objectId: string; token: string }) {
     const r = await this.call<{ status?: { video_status?: string; processing_progress?: number } }>(
       `${i.objectId}?fields=status`,
@@ -153,17 +229,74 @@ export class MetaFacebookPublisher implements FacebookPublisher {
     const s = r.status?.video_status?.toLowerCase();
     return s === 'ready' ? 'READY' : s === 'error' ? 'ERROR' : 'PROCESSING';
   }
+
   async publishPageComment(i: { objectId: string; token: string; message: string }) {
     const r = await this.call<{ id: string }>(`${i.objectId}/comments`, i.token, 'POST', {
       message: i.message,
     });
     return { commentId: r.id };
   }
+
   async getPermalink(i: { objectId: string; token: string }) {
     const r = await this.call<{ permalink_url?: string }>(
       `${i.objectId}?fields=permalink_url`,
       i.token,
     );
     return r.permalink_url ?? null;
+  }
+
+  async reconcilePublishedPost(i: {
+    pageId: string;
+    token: string;
+    type: 'IMAGE' | 'VIDEO';
+    message: string;
+  }): Promise<PublishedObject | null> {
+    try {
+      const trimmedTarget = i.message.trim();
+
+      if (i.type === 'IMAGE') {
+        const feed = await this.call<{
+          data?: Array<{ id: string; message?: string; created_time?: string }>;
+        }>(`${i.pageId}/feed?fields=id,message,created_time&limit=10`, i.token);
+
+        if (feed.data?.length) {
+          const match = feed.data.find(
+            (p) => (p.message ?? '').trim() === trimmedTarget && trimmedTarget.length > 0,
+          );
+          if (match) {
+            return {
+              objectId: match.id,
+              postId: match.id,
+              processingRequired: false,
+            };
+          }
+        }
+      } else {
+        const videos = await this.call<{
+          data?: Array<{
+            id: string;
+            description?: string;
+            status?: { video_status?: string };
+            created_time?: string;
+          }>;
+        }>(`${i.pageId}/videos?fields=id,description,status,created_time&limit=10`, i.token);
+
+        if (videos.data?.length) {
+          const match = videos.data.find(
+            (v) => (v.description ?? '').trim() === trimmedTarget && trimmedTarget.length > 0,
+          );
+          if (match) {
+            const isReady = match.status?.video_status?.toLowerCase() === 'ready';
+            return {
+              objectId: match.id,
+              processingRequired: !isReady,
+            };
+          }
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 }

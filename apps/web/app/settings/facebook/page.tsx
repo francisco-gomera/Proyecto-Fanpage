@@ -17,7 +17,8 @@ export default function Settings() {
   }, []);
 
   async function disconnect() {
-    if (!confirm('¿Desconectar Facebook? El historial y publicaciones programadas se conservarán.')) return;
+    if (!confirm('¿Desconectar Facebook? El historial y publicaciones programadas se conservarán.'))
+      return;
     await api('/facebook/connection', { method: 'DELETE' });
     location.href = '/login';
   }
@@ -48,7 +49,14 @@ export default function Settings() {
       {error && <div className="error">{error}</div>}
 
       <div className="card" style={{ maxWidth: 720 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 20,
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div
               style={{
@@ -65,8 +73,12 @@ export default function Settings() {
               <ShieldCheck size={24} />
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>Meta Graph Connection</h2>
-              <span style={{ fontSize: '13px', color: 'var(--muted)' }}>Conexión oficial para Facebook Pages</span>
+              <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>
+                Meta Graph Connection
+              </h2>
+              <span style={{ fontSize: '13px', color: 'var(--muted)' }}>
+                Conexión oficial para Facebook Pages
+              </span>
             </div>
           </div>
 
@@ -75,8 +87,8 @@ export default function Settings() {
               data?.connection?.status === 'ACTIVE'
                 ? 'success'
                 : data?.connection?.status
-                ? 'warn'
-                : ''
+                  ? 'warn'
+                  : ''
             }`}
             style={{ padding: '6px 14px', fontSize: '12px' }}
           >

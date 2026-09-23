@@ -8,7 +8,10 @@ import {
   selectPagesSchema,
 } from './index.js';
 describe('contracts', () => {
-  it('builds deterministic job ids', () => expect(jobIds.comment('p1', 3)).toBe('comment:p1:3'));
+  it('builds deterministic job ids', () => {
+    expect(jobIds.comment('p1', 3)).toBe('comment-p1-3');
+    expect(jobIds.processMedia('m1')).toBe('media-process-m1');
+  });
   it('accepts IANA zones and trims empty comments', () =>
     expect(
       createPostSchema.parse({

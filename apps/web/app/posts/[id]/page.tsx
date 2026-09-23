@@ -98,6 +98,30 @@ export default function Detail() {
       </div>
 
       {error && <div className="error">{error}</div>}
+      {post?.status === 'PUBLISH_UNKNOWN' && (
+        <div
+          style={{
+            padding: '12px 16px',
+            borderRadius: 8,
+            background: '#fef3c7',
+            color: '#92400e',
+            border: '1px solid #fde68a',
+            marginBottom: 16,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+          }}
+        >
+          <span>⏳</span>
+          <div>
+            <strong>Verificando publicación con Meta</strong>
+            <p style={{ margin: '4px 0 0 0', fontSize: '0.875rem' }}>
+              La conexión con Meta se interrumpió durante el envío. El sistema está reconciliando el
+              estado con Facebook para evitar publicaciones duplicadas.
+            </p>
+          </div>
+        </div>
+      )}
       {actionNotice && (
         <div
           className="card"

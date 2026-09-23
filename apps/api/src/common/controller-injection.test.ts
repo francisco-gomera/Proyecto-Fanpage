@@ -40,7 +40,15 @@ const database = {
     ),
   },
   auditEvent: { create: vi.fn().mockResolvedValue({ id: 'audit' }) },
-  $transaction: vi.fn().mockImplementation((operations) => Promise.all(operations)),
+  outboxEvent: {
+    create: vi.fn().mockImplementation(({ data }) => Promise.resolve({ ...data, id: 'outbox-1' })),
+  },
+  $transaction: vi.fn().mockImplementation((operations) => {
+    if (typeof operations === 'function') {
+      return operations(database);
+    }
+    return Promise.all(operations);
+  }),
 };
 const media = { get: vi.fn().mockResolvedValue({ id: 'test-media', type: 'IMAGE' }) };
 const pages = { disconnect: vi.fn().mockResolvedValue({ ok: true }) };

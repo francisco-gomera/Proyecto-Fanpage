@@ -28,7 +28,9 @@ function groupCalendarPosts(posts: CalendarPost[]): GroupedCalendarPost[] {
   for (const post of posts) {
     const timeKey = post.scheduledFor
       ? new Date(post.scheduledFor).toISOString().slice(0, 16)
-      : (post.publishedAt ? new Date(post.publishedAt).toISOString().slice(0, 16) : 'notime');
+      : post.publishedAt
+        ? new Date(post.publishedAt).toISOString().slice(0, 16)
+        : 'notime';
     const gKey = post.mediaAsset?.id
       ? `media_${post.mediaAsset.id}_${timeKey}`
       : `msg_${post.message}_${timeKey}`;
@@ -46,9 +48,12 @@ function groupCalendarPosts(posts: CalendarPost[]): GroupedCalendarPost[] {
 
     let status = primary.status;
     const hasFailed = group.some((p) => ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status));
+    const hasUnknown = group.some((p) => p.status === 'PUBLISH_UNKNOWN');
     const allCompleted = group.every((p) => ['COMPLETED', 'PUBLISHED'].includes(p.status));
     if (hasFailed) {
       status = 'PUBLISH_FAILED';
+    } else if (hasUnknown) {
+      status = 'PUBLISH_UNKNOWN';
     } else if (allCompleted) {
       status = 'COMPLETED';
     }
@@ -72,7 +77,6 @@ function groupCalendarPosts(posts: CalendarPost[]): GroupedCalendarPost[] {
 
   return result;
 }
-
 
 type PostCategory = 'scheduled' | 'draft' | 'published' | 'failed';
 
@@ -98,7 +102,9 @@ type CalendarPost = {
 };
 
 function getPostCategory(status: string): PostCategory {
-  if (['SCHEDULED', 'QUEUED', 'PUBLISHING', 'PROCESSING_MEDIA'].includes(status)) {
+  if (
+    ['SCHEDULED', 'QUEUED', 'PUBLISHING', 'PUBLISH_UNKNOWN', 'PROCESSING_MEDIA'].includes(status)
+  ) {
     return 'scheduled';
   }
   if (status === 'DRAFT') {
@@ -156,7 +162,11 @@ function dateKey(date: Date): string {
   ).padStart(2, '0')}`;
 }
 
-function getPostDate(post: { scheduledFor?: string | null; publishedAt?: string | null; createdAt: string }): Date {
+function getPostDate(post: {
+  scheduledFor?: string | null;
+  publishedAt?: string | null;
+  createdAt: string;
+}): Date {
   const raw = post.scheduledFor || post.publishedAt || post.createdAt;
   return new Date(raw);
 }
@@ -188,7 +198,9 @@ export default function Calendar() {
           api<SafeFacebookPageDto[]>('/facebook/pages').catch(() => []),
         ]);
         setPosts(postsRes.data);
-        setPages(pagesRes.filter((p) => p.selectionStatus === 'SELECTED' && p.accessStatus === 'ACTIVE'));
+        setPages(
+          pagesRes.filter((p) => p.selectionStatus === 'SELECTED' && p.accessStatus === 'ACTIVE'),
+        );
       } catch (e) {
         setError(e instanceof Error ? e.message : 'No se pudieron cargar los datos.');
       } finally {
@@ -220,7 +232,10 @@ export default function Calendar() {
     if (targetPost) {
       const targetDate = getPostDate(targetPost);
       setCurrentDate((cur) => {
-        if (cur.getFullYear() !== targetDate.getFullYear() || cur.getMonth() !== targetDate.getMonth()) {
+        if (
+          cur.getFullYear() !== targetDate.getFullYear() ||
+          cur.getMonth() !== targetDate.getMonth()
+        ) {
           return targetDate;
         }
         return cur;
@@ -574,13 +589,21 @@ export default function Calendar() {
             <div className="month-days-grid">
               {(() => {
                 const now = new Date();
-                const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+                const todayStart = new Date(
+                  now.getFullYear(),
+                  now.getMonth(),
+                  now.getDate(),
+                ).getTime();
                 const currentHour = String(now.getHours()).padStart(2, '0');
                 const currentMinute = String(now.getMinutes()).padStart(2, '0');
 
                 return monthDays.map((day) => {
                   const dayPosts = postsByDateKey.get(day.key) ?? [];
-                  const dayTime = new Date(day.date.getFullYear(), day.date.getMonth(), day.date.getDate()).getTime();
+                  const dayTime = new Date(
+                    day.date.getFullYear(),
+                    day.date.getMonth(),
+                    day.date.getDate(),
+                  ).getTime();
                   const isPastDay = dayTime < todayStart;
 
                   return (
@@ -601,7 +624,10 @@ export default function Calendar() {
                             +
                           </Link>
                         ) : (
-                          <span className="day-past-label" title="Día pasado (no se puede programar)">
+                          <span
+                            className="day-past-label"
+                            title="Día pasado (no se puede programar)"
+                          >
                             ✕
                           </span>
                         )}
@@ -670,11 +696,22 @@ export default function Calendar() {
                         return d.getHours() === hour;
                       });
 
-                      const slotDateTime = new Date(wd.date.getFullYear(), wd.date.getMonth(), wd.date.getDate(), hour, 0, 0, 0);
+                      const slotDateTime = new Date(
+                        wd.date.getFullYear(),
+                        wd.date.getMonth(),
+                        wd.date.getDate(),
+                        hour,
+                        0,
+                        0,
+                        0,
+                      );
                       const isPastSlot = slotDateTime.getTime() <= Date.now();
 
                       return (
-                        <div key={wd.key} className={`week-cell-slot ${isPastSlot ? 'is-past-slot' : ''}`}>
+                        <div
+                          key={wd.key}
+                          className={`week-cell-slot ${isPastSlot ? 'is-past-slot' : ''}`}
+                        >
                           {!isPastSlot ? (
                             <Link
                               href={`/posts/new?date=${wd.key}&time=${hourStr}:00`}
@@ -735,7 +772,9 @@ export default function Calendar() {
                   })}
                 </h3>
                 <p className="day-modal-subtitle">
-                  {selectedDayModal.posts.length} {selectedDayModal.posts.length === 1 ? 'publicación' : 'publicaciones'} para este día
+                  {selectedDayModal.posts.length}{' '}
+                  {selectedDayModal.posts.length === 1 ? 'publicación' : 'publicaciones'} para este
+                  día
                 </p>
               </div>
               <button
@@ -781,7 +820,13 @@ export default function Calendar() {
 }
 
 // Subcomponent: Card inside Month View
-function PostCardItem({ post, isHighlighted }: { post: GroupedCalendarPost; isHighlighted?: boolean }) {
+function PostCardItem({
+  post,
+  isHighlighted,
+}: {
+  post: GroupedCalendarPost;
+  isHighlighted?: boolean;
+}) {
   const category = getPostCategory(post.status);
   const meta = CATEGORY_META[category];
   const postDate = getPostDate(post);
@@ -791,15 +836,16 @@ function PostCardItem({ post, isHighlighted }: { post: GroupedCalendarPost; isHi
   });
 
   const pageNames = post.pages.map((p) => p.name).join(', ');
-  const cardTitle = post.pageCount > 1
-    ? `[${post.pageCount} Pages: ${pageNames}] ${post.message || post.mediaAsset?.originalName || 'Publicación'}`
-    : `${post.pages[0]?.name || 'Page'}: ${post.message || post.mediaAsset?.originalName || 'Publicación'}`;
+  const cardTitle =
+    post.pageCount > 1
+      ? `[${post.pageCount} Pages: ${pageNames}] ${post.message || post.mediaAsset?.originalName || 'Publicación'}`
+      : `${post.pages[0]?.name || 'Page'}: ${post.message || post.mediaAsset?.originalName || 'Publicación'}`;
 
   return (
     <Link
       id={`post-card-${post.id}`}
       href={`/posts/${post.id}`}
-      className={`calendar-post-card ${isHighlighted ? "highlighted-post-card" : ""}`}
+      className={`calendar-post-card ${isHighlighted ? 'highlighted-post-card' : ''}`}
       title={cardTitle}
     >
       {post.previewUrl ? (
@@ -813,7 +859,11 @@ function PostCardItem({ post, isHighlighted }: { post: GroupedCalendarPost; isHi
       <div className="post-card-body">
         <div className="post-card-time-row">
           <span className="post-card-time">{timeFormatted}</span>
-          <span className={meta.badgeClass} title={meta.label} style={{ padding: '2px 6px', fontSize: 11 }}>
+          <span
+            className={meta.badgeClass}
+            title={meta.label}
+            style={{ padding: '2px 6px', fontSize: 11 }}
+          >
             <span>{meta.icon}</span>
           </span>
         </div>
@@ -844,7 +894,13 @@ function PostCardItem({ post, isHighlighted }: { post: GroupedCalendarPost; isHi
 }
 
 // Subcomponent: Card inside Week View (Karma style compact item)
-function WeekPostCardItem({ post, isHighlighted }: { post: GroupedCalendarPost; isHighlighted?: boolean }) {
+function WeekPostCardItem({
+  post,
+  isHighlighted,
+}: {
+  post: GroupedCalendarPost;
+  isHighlighted?: boolean;
+}) {
   const category = getPostCategory(post.status);
   const meta = CATEGORY_META[category];
   const postDate = getPostDate(post);
@@ -859,11 +915,15 @@ function WeekPostCardItem({ post, isHighlighted }: { post: GroupedCalendarPost; 
     <Link
       href={`/posts/${post.id}`}
       id={`post-card-week-${post.id}`}
-      className={`week-post-card cat-${category} ${isHighlighted ? "highlighted-post-card" : ""}`}
+      className={`week-post-card cat-${category} ${isHighlighted ? 'highlighted-post-card' : ''}`}
       title={`${pageNames}: ${post.message || post.mediaAsset?.originalName}`}
     >
       {post.previewUrl ? (
-        <img src={post.previewUrl} alt="" style={{ width: 34, height: 34, borderRadius: 5, objectFit: 'cover' }} />
+        <img
+          src={post.previewUrl}
+          alt=""
+          style={{ width: 34, height: 34, borderRadius: 5, objectFit: 'cover' }}
+        />
       ) : (
         <div
           style={{
@@ -883,9 +943,15 @@ function WeekPostCardItem({ post, isHighlighted }: { post: GroupedCalendarPost; 
       )}
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+        <div
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}
+        >
           <b style={{ fontSize: 11, color: 'var(--ink)' }}>{timeFormatted}</b>
-          <span className={meta.badgeClass} title={meta.label} style={{ padding: '2px 6px', fontSize: 11 }}>
+          <span
+            className={meta.badgeClass}
+            title={meta.label}
+            style={{ padding: '2px 6px', fontSize: 11 }}
+          >
             <span>{meta.icon}</span>
           </span>
         </div>

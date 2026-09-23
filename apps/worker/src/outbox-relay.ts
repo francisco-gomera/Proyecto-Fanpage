@@ -1,0 +1,235 @@
+import type { PrismaClient } from '@fanpage/database';
+import { Queue } from 'bullmq';
+import type IORedis from 'ioredis';
+import {
+  jobIds,
+  type ProcessMediaJobV1,
+  type PublishMediaJobV1,
+  type PostPublishPayload,
+  type PostCommentPayload,
+  type PostCancelPayload,
+  type MediaProcessPayload,
+} from '@fanpage/contracts';
+
+export class OutboxRelay {
+  private isRunning = false;
+  private timer: NodeJS.Timeout | null = null;
+  private subRedis: IORedis | null = null;
+
+  constructor(
+    private db: PrismaClient,
+    private publishingQueue: Queue<PublishMediaJobV1>,
+    private mediaQueue: Queue<ProcessMediaJobV1>,
+    private redis: IORedis,
+  ) {}
+
+  async start() {
+    this.isRunning = true;
+
+    try {
+      this.subRedis = this.redis.duplicate();
+      await this.subRedis.subscribe('outbox:notify');
+      this.subRedis.on('message', () => {
+        void this.processBatch();
+      });
+    } catch (err: any) {
+      console.warn('[OutboxRelay] Redis subscription failed, relying on poll loop:', err.message);
+    }
+
+    const loop = async () => {
+      if (!this.isRunning) return;
+      try {
+        await this.processBatch();
+      } catch (err: any) {
+        console.error('[OutboxRelay] Error in poll loop:', err.message);
+      }
+      if (this.isRunning) {
+        this.timer = setTimeout(loop, 1000);
+      }
+    };
+    void loop();
+    console.log(JSON.stringify({ level: 'info', event: 'outbox_relay_started' }));
+  }
+
+  async stop() {
+    this.isRunning = false;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.subRedis) {
+      await this.subRedis.unsubscribe('outbox:notify').catch(() => {});
+      await this.subRedis.quit().catch(() => {});
+      this.subRedis = null;
+    }
+  }
+
+  async claimBatch(limit = 25) {
+    return this.db.$transaction(async (tx) => {
+      // 1. Recover stale processing events (> 2 min old)
+      await tx.$executeRaw`
+        UPDATE "OutboxEvent"
+        SET "status" = 'PENDING'
+        WHERE "status" = 'PROCESSING'
+          AND "updatedAt" < NOW() - INTERVAL '2 minutes'
+      `;
+
+      // 2. Select pending events that are due with row lock
+      const events = await tx.$queryRaw<
+        Array<{
+          id: string;
+          eventType: string;
+          aggregateType: string;
+          aggregateId: string;
+          payload: any;
+          attempts: number;
+          maxAttempts: number;
+          scheduledFor: Date;
+        }>
+      >`
+        SELECT "id", "eventType", "aggregateType", "aggregateId", "payload", "attempts", "maxAttempts", "scheduledFor"
+        FROM "OutboxEvent"
+        WHERE "status" = 'PENDING'
+          AND "scheduledFor" <= NOW()
+        ORDER BY "scheduledFor" ASC
+        LIMIT ${limit}
+        FOR UPDATE SKIP LOCKED
+      `;
+
+      if (events.length === 0) return [];
+
+      const ids = events.map((e) => e.id);
+      await tx.outboxEvent.updateMany({
+        where: { id: { in: ids } },
+        data: { status: 'PROCESSING' },
+      });
+
+      return events;
+    });
+  }
+
+  async processBatch(): Promise<number> {
+    const events = await this.claimBatch(25);
+    if (events.length === 0) return 0;
+
+    for (const event of events) {
+      try {
+        await this.dispatchEvent(event);
+        await this.db.outboxEvent.update({
+          where: { id: event.id },
+          data: {
+            status: 'PUBLISHED',
+            processedAt: new Date(),
+          },
+        });
+      } catch (err: any) {
+        const nextAttempts = event.attempts + 1;
+        const isFailed = nextAttempts >= event.maxAttempts;
+        const backoffMs = Math.min(60000, Math.pow(2, nextAttempts) * 1000);
+        await this.db.outboxEvent.update({
+          where: { id: event.id },
+          data: {
+            status: isFailed ? 'FAILED' : 'PENDING',
+            attempts: nextAttempts,
+            lastError: err.message || String(err),
+            scheduledFor: new Date(Date.now() + backoffMs),
+          },
+        });
+      }
+    }
+
+    return events.length;
+  }
+
+  async dispatchEvent(event: {
+    id: string;
+    eventType: string;
+    aggregateType: string;
+    aggregateId: string;
+    payload: any;
+  }) {
+    switch (event.eventType) {
+      case 'POST_PUBLISH': {
+        const payload = event.payload as PostPublishPayload;
+        const scheduledFor = payload.scheduledFor ? new Date(payload.scheduledFor) : null;
+        const delay = Math.max(0, (scheduledFor?.getTime() ?? Date.now()) - Date.now());
+        const existingJob = await this.publishingQueue.getJob(
+          jobIds.publish(payload.postId, payload.revision),
+        );
+        if (existingJob) {
+          await existingJob.remove().catch(() => {});
+        }
+        await this.publishingQueue.add(
+          'publish-media',
+          { version: 1, postId: payload.postId, revision: payload.revision },
+          {
+            jobId: jobIds.publish(payload.postId, payload.revision),
+            delay,
+            priority: 1,
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 8000 },
+            removeOnComplete: { age: 86400, count: 1000 },
+            removeOnFail: { age: 86400, count: 1000 },
+          },
+        );
+        break;
+      }
+
+      case 'POST_COMMENT': {
+        const payload = event.payload as PostCommentPayload;
+        const existingJob = await this.publishingQueue.getJob(
+          jobIds.comment(payload.postId, payload.revision),
+        );
+        if (existingJob) {
+          await existingJob.remove().catch(() => {});
+        }
+        await this.publishingQueue.add(
+          'publish-first-comment',
+          { version: 1, postId: payload.postId, revision: payload.revision },
+          {
+            jobId: jobIds.comment(payload.postId, payload.revision),
+            priority: 3,
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 5000 },
+            removeOnComplete: { age: 86400, count: 1000 },
+            removeOnFail: { age: 86400, count: 1000 },
+          },
+        );
+        break;
+      }
+
+      case 'POST_CANCEL': {
+        const payload = event.payload as PostCancelPayload;
+        const job = await this.publishingQueue.getJob(
+          jobIds.publish(payload.postId, payload.revision),
+        );
+        if (job) await job.remove().catch(() => {});
+        break;
+      }
+
+      case 'MEDIA_PROCESS': {
+        const payload = event.payload as MediaProcessPayload;
+        const existingJob = await this.mediaQueue.getJob(jobIds.processMedia(payload.mediaAssetId));
+        if (existingJob) {
+          await existingJob.remove().catch(() => {});
+        }
+        await this.mediaQueue.add(
+          'process-media',
+          { version: 1, mediaAssetId: payload.mediaAssetId, workspaceId: payload.workspaceId },
+          {
+            jobId: jobIds.processMedia(payload.mediaAssetId),
+            priority: 2,
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 10000 },
+            removeOnComplete: { age: 86400, count: 1000 },
+            removeOnFail: { age: 86400, count: 1000 },
+          },
+        );
+        break;
+      }
+
+      default:
+        console.warn(`[OutboxRelay] Unknown event type: ${event.eventType}`);
+    }
+  }
+}
