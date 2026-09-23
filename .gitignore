@@ -5,6 +5,8 @@ coverage
 .turbo
 .env
 .env.local
+.env.render
+.env.*.local
 *.log
 packages/database/generated
 apps/web/playwright-report
