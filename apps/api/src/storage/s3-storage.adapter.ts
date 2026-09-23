@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { Injectable } from '@nestjs/common';
 import {
   DeleteObjectCommand,
@@ -39,6 +41,14 @@ export class S3StorageAdapter implements ObjectStoragePort {
       expiresIn,
     });
   }
+    async exists(key: string): Promise<boolean> {
+    try {
+      await this.head(key);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   async head(key: string) {
     const value = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
     return {
@@ -49,5 +59,25 @@ export class S3StorageAdapter implements ObjectStoragePort {
   }
   async delete(key: string) {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+  }
+  async downloadToFile(key: string, destinationFilePath: string): Promise<void> {
+    const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    if (!res.Body) throw new Error('Empty object body from S3');
+    const writeStream = fs.createWriteStream(destinationFilePath);
+    await pipeline(res.Body as any, writeStream);
+  }
+  async uploadFromFile(key: string, sourceFilePath: string, contentType: string): Promise<number> {
+    const stats = await fs.promises.stat(sourceFilePath);
+    const readStream = fs.createReadStream(sourceFilePath);
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: readStream,
+        ContentType: contentType,
+        ContentLength: stats.size,
+      }),
+    );
+    return stats.size;
   }
 }

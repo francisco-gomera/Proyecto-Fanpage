@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Inject,
   Param,
   Patch,
   Post,
@@ -10,15 +11,18 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import type { CreatePostInput } from '@fanpage/contracts';
+import type { CreatePostBatchInput, CreatePostInput } from '@fanpage/contracts';
 import { AuthGuard, type AuthRequest } from '../common/auth.guard';
 import { PostsService } from './posts.service';
 @UseGuards(AuthGuard)
 @Controller('posts')
 export class PostsController {
-  constructor(private readonly posts: PostsService) {}
+  constructor(@Inject(PostsService) private readonly posts: PostsService) {}
   @Post() create(@Req() r: AuthRequest, @Body() b: CreatePostInput) {
     return this.posts.create(r.auth.userId, r.auth.workspaceId, b);
+  }
+  @Post('batch') createBatch(@Req() r: AuthRequest, @Body() b: CreatePostBatchInput) {
+    return this.posts.createBatch(r.auth.userId, r.auth.workspaceId, b);
   }
   @Get() list(@Req() r: AuthRequest, @Query() q: unknown) {
     return this.posts.list(r.auth.workspaceId, q);
@@ -42,8 +46,15 @@ export class PostsController {
   @Post(':postId/publish-now') now(@Req() r: AuthRequest, @Param('postId') id: string) {
     return this.posts.publishNow(r.auth.userId, r.auth.workspaceId, id);
   }
-  @Post(':postId/cancel') cancel(@Req() r: AuthRequest, @Param('postId') id: string) {
-    return this.posts.cancel(r.auth.userId, r.auth.workspaceId, id);
+  @Post(':postId/ignore') ignore(@Req() r: AuthRequest, @Param('postId') id: string) {
+    return this.posts.ignore(r.auth.userId, r.auth.workspaceId, id);
+  }
+  @Post(':postId/cancel') cancel(
+    @Req() r: AuthRequest,
+    @Param('postId') id: string,
+    @Body() b?: { cancelAll?: boolean },
+  ) {
+    return this.posts.cancel(r.auth.userId, r.auth.workspaceId, id, b?.cancelAll ?? false);
   }
   @Post(':postId/reschedule') reschedule(
     @Req() r: AuthRequest,

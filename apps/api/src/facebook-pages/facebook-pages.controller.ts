@@ -92,7 +92,7 @@ export class MetaConnectionController {
 @UseGuards(AuthGuard)
 @Controller('facebook/connection')
 export class FacebookConnectionController {
-  constructor(private readonly pages: FacebookPagesService) {}
+  constructor(@Inject(FacebookPagesService) private readonly pages: FacebookPagesService) {}
 
   @Delete()
   remove(@Req() req: AuthRequest) {

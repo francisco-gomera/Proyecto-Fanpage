@@ -199,6 +199,7 @@ export class Processors {
           },
         }),
       ]);
+      if (post.mediaAssetId) await this.checkAndCleanupMediaAsset(post.mediaAssetId);
     } catch (error) {
       await this.failed(post.id, a.id, 'COMMENT_FAILED', error);
       throw error;
@@ -223,6 +224,8 @@ export class Processors {
       );
     } else
       await this.db.scheduledPost.update({ where: { id: postId }, data: { status: 'COMPLETED' } });
+      const current = await this.db.scheduledPost.findUnique({ where: { id: postId }, select: { mediaAssetId: true } });
+      if (current?.mediaAssetId) await this.checkAndCleanupMediaAsset(current.mediaAssetId);
   }
   private async failed(
     postId: string,
@@ -251,4 +254,33 @@ export class Processors {
       }),
     ]);
   }
+  private async checkAndCleanupMediaAsset(mediaAssetId: string) {
+    try {
+      const media = await this.db.mediaAsset.findUnique({
+        where: { id: mediaAssetId },
+        include: { posts: { select: { id: true, status: true } } },
+      });
+
+      if (!media || media.type !== 'VIDEO' || media.posts.length === 0) return;
+
+      const hasPending = media.posts.some((p) =>
+        ['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISHING', 'PROCESSING_MEDIA'].includes(p.status),
+      );
+      const hasFailed = media.posts.some((p) =>
+        ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status),
+      );
+
+      // Only delete if NO posts are pending and NO posts are in error
+      if (!hasPending && !hasFailed) {
+        console.log(
+          `[Media Cleanup Worker] All pages completed/resolved for video ${media.id}. Deleting raw video from R2...`,
+        );
+        await this.storage.delete(media.storageKey);
+        console.log(`[Media Cleanup Worker] Deleted ${media.storageKey} from R2. Preserved WebP thumbnail.`);
+      }
+    } catch (err) {
+      console.error('[Media Cleanup Worker] Error checking/cleaning media asset:', err);
+    }
+  }
+
 }

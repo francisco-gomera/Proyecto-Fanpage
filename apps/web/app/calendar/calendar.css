@@ -1,0 +1,644 @@
+/* Calendar Styles for Proyecto Fanpage */
+
+.calendar-container {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+}
+
+/* Header & Controls Toolbar */
+.calendar-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  background: var(--card);
+  padding: 16px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 16px #153c3008;
+}
+
+.calendar-nav-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.calendar-title-display {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  color: var(--ink);
+  min-width: 220px;
+}
+
+.nav-arrow-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 700;
+  transition: all 0.15s ease;
+}
+
+.nav-arrow-btn:hover {
+  background: #f4f7f4;
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.nav-today-btn {
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  transition: all 0.15s ease;
+}
+
+.nav-today-btn:hover {
+  background: #f4f7f4;
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.calendar-view-toggle {
+  display: inline-flex;
+  background: #ebf1ee;
+  padding: 4px;
+  border-radius: 10px;
+  gap: 4px;
+}
+
+.view-toggle-btn {
+  border: 0;
+  padding: 7px 16px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  background: transparent;
+  color: var(--muted);
+  transition: all 0.15s ease;
+}
+
+.view-toggle-btn.active {
+  background: white;
+  color: var(--ink);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.calendar-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.calendar-select-filter {
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: white;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+/* Legend of the 4 Statuses */
+.status-legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  background: white;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status-legend-title {
+  color: var(--muted);
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  font-weight: 700;
+}
+
+.status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.dot-scheduled { background: #2563eb; }
+.dot-draft { background: #64748b; }
+.dot-published { background: #16a34a; }
+.dot-failed { background: #dc2626; }
+
+/* Status Badges */
+.badge-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.badge-status.scheduled {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.badge-status.draft {
+  background: #f8fafc;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.badge-status.published {
+  background: #f0fdf4;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.badge-status.failed {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+/* ================= MONTH VIEW ================= */
+.month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  background: var(--line);
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 4px 16px #153c3008;
+}
+
+.month-weekday-header {
+  background: #f7faf8;
+  padding: 12px 10px;
+  text-align: center;
+  font-weight: 750;
+  font-size: 13px;
+  color: var(--muted);
+  text-transform: capitalize;
+}
+
+.month-day-cell {
+  background: white;
+  min-height: 140px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  transition: background 0.15s ease;
+  position: relative;
+}
+
+.month-day-cell:hover {
+  background: #fafdfb;
+}
+
+.month-day-cell.other-month {
+  background: #fbfdfc;
+  opacity: 0.55;
+}
+
+.month-day-cell.is-today {
+  background: #f2f9f5;
+}
+
+.day-cell-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.day-number {
+  font-size: 13px;
+  font-weight: 750;
+  color: var(--ink);
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+}
+
+.is-today .day-number {
+  background: var(--green);
+  color: white;
+}
+
+.day-add-btn {
+  opacity: 0;
+  background: transparent;
+  border: 0;
+  color: var(--green);
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+  transition: all 0.15s ease;
+}
+
+.month-day-cell:hover .day-add-btn {
+  opacity: 1;
+  background: var(--mint);
+}
+
+.day-posts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  max-height: 160px;
+  padding-right: 2px;
+}
+
+/* Post Card inside Calendar (Month View) */
+.calendar-post-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: white;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #e5ebe7;
+  text-decoration: none;
+  color: var(--ink);
+  transition: all 0.15s ease;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+}
+
+.calendar-post-card:hover {
+  border-color: var(--green);
+  transform: translateY(-1px);
+  box-shadow: 0 3px 8px rgba(31, 107, 79, 0.12);
+}
+
+.post-card-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #e2e8f0;
+}
+
+.post-card-thumb-placeholder {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.post-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.post-card-time-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.post-card-time {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.post-card-page-avatar {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+}
+
+.post-card-text {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 0;
+}
+
+/* ================= WEEK VIEW (Fanpage Karma style) ================= */
+.week-grid-container {
+  display: flex;
+  flex-direction: column;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 4px 16px #153c3008;
+}
+
+.week-header-row {
+  display: grid;
+  grid-template-columns: 70px repeat(7, 1fr);
+  background: #f7faf8;
+  border-bottom: 2px solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.week-time-gutter-header {
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  border-right: 1px solid var(--line);
+}
+
+.week-day-header {
+  padding: 12px 10px;
+  text-align: center;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.week-day-header:last-child {
+  border-right: none;
+}
+
+.week-day-name {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--muted);
+  text-transform: capitalize;
+}
+
+.week-day-number {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink);
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+}
+
+.week-day-header.is-today .week-day-number {
+  background: var(--green);
+  color: white;
+}
+
+.week-body-scroll {
+  max-height: 680px;
+  overflow-y: auto;
+  position: relative;
+}
+
+.week-hour-row {
+  display: grid;
+  grid-template-columns: 70px repeat(7, 1fr);
+  border-bottom: 1px solid #edf2ee;
+  min-height: 64px;
+}
+
+.week-hour-row:hover {
+  background: #fafdfb;
+}
+
+.week-time-label {
+  padding: 8px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 700;
+  color: #8b9991;
+  border-right: 1px solid var(--line);
+  background: #fafcfb;
+  user-select: none;
+}
+
+.week-cell-slot {
+  border-right: 1px solid #edf2ee;
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: relative;
+  transition: background 0.15s ease;
+}
+
+.week-cell-slot:last-child {
+  border-right: none;
+}
+
+.week-cell-slot:hover {
+  background: #f2f8f4;
+}
+
+.week-slot-add {
+  opacity: 0;
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: var(--mint);
+  color: var(--green);
+  border: 0;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.week-cell-slot:hover .week-slot-add {
+  opacity: 1;
+}
+
+/* Post item inside week view */
+.week-post-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: white;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid #dce4df;
+  text-decoration: none;
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  transition: all 0.15s ease;
+  z-index: 2;
+}
+
+.week-post-card:hover {
+  border-color: var(--green);
+  transform: translateY(-1px);
+  box-shadow: 0 3px 8px rgba(31, 107, 79, 0.15);
+}
+
+.week-post-card.cat-scheduled { border-left: 3px solid #2563eb; }
+.week-post-card.cat-draft { border-left: 3px solid #64748b; }
+.week-post-card.cat-published { border-left: 3px solid #16a34a; }
+.week-post-card.cat-failed { border-left: 3px solid #dc2626; }
+
+/* Unscheduled Drafts Banner */
+.unscheduled-drafts-card {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.unscheduled-drafts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+/* Highlighted Post Focus Effect & Banner */
+.highlight-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+  border: 1px solid #93c5fd;
+  border-radius: 12px;
+  padding: 14px 20px;
+  margin-bottom: 8px;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.1);
+  animation: fadeInDown 0.35s ease-out;
+}
+
+.highlight-banner-content {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.btn-dismiss-highlight {
+  background: #bfdbfe;
+  color: #1e40af;
+  border: none;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-weight: 650;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-dismiss-highlight:hover {
+  background: #93c5fd;
+  color: #1e3a8a;
+  transform: translateY(-1px);
+}
+
+.calendar-post-card.highlighted-post-card,
+.week-post-card.highlighted-post-card {
+  outline: 3px solid #2563eb !important;
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.28), 0 8px 24px rgba(37, 99, 235, 0.3) !important;
+  animation: pulseCardHighlight 1.8s ease-in-out infinite alternate !important;
+  z-index: 30 !important;
+  position: relative !important;
+  background-color: #eff6ff !important;
+}
+
+@keyframes pulseCardHighlight {
+  0% {
+    transform: scale(1.02);
+    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.35), 0 4px 12px rgba(37, 99, 235, 0.2);
+  }
+  100% {
+    transform: scale(1.05);
+    box-shadow: 0 0 0 10px rgba(37, 99, 235, 0.12), 0 12px 28px rgba(37, 99, 235, 0.38);
+  }
+}
+
+@keyframes fadeInDown {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Past Days & Past Slots Restrictions */
+.month-day-cell.is-past-day {
+  background: #f8fafc;
+  opacity: 0.72;
+}
+
+.month-day-cell.is-past-day:hover {
+  background: #f1f5f9;
+}
+
+.day-past-label {
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 700;
+  user-select: none;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.week-cell-slot.is-past-slot {
+  background: #f8fafc;
+  opacity: 0.6;
+}
+
+.week-cell-slot.is-past-slot:hover {
+  background: #f1f5f9;
+}

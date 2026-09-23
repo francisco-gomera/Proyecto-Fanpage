@@ -42,8 +42,6 @@ export class AuthService {
     url.searchParams.set('redirect_uri', process.env.META_REDIRECT_URI!);
     url.searchParams.set('state', state);
     url.searchParams.set('config_id', process.env.META_LOGIN_CONFIGURATION_ID!);
-    url.searchParams.set('scope', requiredScopes.join(','));
-    url.searchParams.set('auth_type', 'rerequest');
     url.searchParams.set('response_type', 'code');
     return {
       state,
@@ -137,12 +135,16 @@ export class AuthService {
       }
     }
 
-    await this.pages.sync(
-      account.user.id,
-      account.workspaceId,
-      storedState.intent === 'REAUTHORIZE' ? 'REAUTHORIZE' : isNewUser ? 'ONBOARDING' : 'SYSTEM',
-      account.connectionId,
-    );
+    try {
+      await this.pages.sync(
+        account.user.id,
+        account.workspaceId,
+        storedState.intent === 'REAUTHORIZE' ? 'REAUTHORIZE' : isNewUser ? 'ONBOARDING' : 'SYSTEM',
+        account.connectionId,
+      );
+    } catch (syncError) {
+      console.error('[Auth Callback] Page sync failed during login callback:', syncError);
+    }
 
     const sessionToken = randomBytes(32).toString('base64url');
     await this.prisma.session.create({

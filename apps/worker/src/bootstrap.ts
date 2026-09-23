@@ -1,3 +1,5 @@
+import dns from 'node:dns';
+dns.setDefaultResultOrder('ipv4first');
 import { parseServerEnv } from '@fanpage/config';
 import { PrismaClient } from '@fanpage/database';
 import { Queue, Worker } from 'bullmq';

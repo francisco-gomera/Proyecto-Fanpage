@@ -6,19 +6,23 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  createPostBatchSchema,
   createPostSchema,
   postListQuerySchema,
   updatePostSchema,
+  type CreatePostBatchInput,
   type CreatePostInput,
 } from '@fanpage/contracts';
 import { PrismaService } from '../common/prisma.service';
 import { SchedulingService } from '../scheduling/scheduling.service';
+import { OBJECT_STORAGE, type ObjectStoragePort } from '../storage/object-storage.port';
 
 @Injectable()
 export class PostsService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(SchedulingService) private readonly scheduling: SchedulingService,
+    @Inject(OBJECT_STORAGE) private readonly storage: ObjectStoragePort,
   ) {}
   private include = {
     facebookPage: {
@@ -31,7 +35,7 @@ export class PostsService {
       },
     },
     mediaAsset: {
-      select: { id: true, type: true, status: true, originalName: true, mimeType: true },
+      select: { id: true, type: true, status: true, originalName: true, mimeType: true, storageKey: true },
     },
     attempts: { orderBy: { startedAt: 'desc' as const }, take: 20 },
   };
@@ -55,11 +59,17 @@ export class PostsService {
   private validateDate(date?: string | null, now = false) {
     if (!date) return null;
     const value = new Date(date);
+    if (isNaN(value.getTime())) {
+      throw new BadRequestException('Fecha u hora inválida');
+    }
     if (
       !now &&
       value.getTime() < Date.now() + Number(process.env.MIN_SCHEDULE_LEAD_SECONDS ?? 60) * 1000
-    )
-      throw new BadRequestException('Scheduled time is too soon');
+    ) {
+      throw new BadRequestException(
+        'No se puede programar una publicación en tiempo pasado o inmediato. Selecciona una hora futura.',
+      );
+    }
     return value;
   }
   async create(userId: string, workspaceId: string, input: CreatePostInput) {
@@ -83,6 +93,58 @@ export class PostsService {
     if (scheduledFor) await this.scheduling.enqueue(post.id, post.revision, scheduledFor);
     return post;
   }
+  async createBatch(userId: string, workspaceId: string, input: CreatePostBatchInput) {
+    const value = createPostBatchSchema.parse(input);
+    const scheduledFor = value.publishNow ? new Date() : this.validateDate(value.scheduledFor);
+    if (!scheduledFor) throw new BadRequestException('scheduledFor is required');
+
+    const [pages, media] = await Promise.all([
+      this.prisma.facebookPage.findMany({
+        where: {
+          id: { in: value.facebookPageIds },
+          workspaceId,
+          selectionStatus: 'SELECTED',
+          accessStatus: 'ACTIVE',
+        },
+        select: { id: true },
+      }),
+      this.prisma.mediaAsset.findFirst({
+        where: { id: value.mediaAssetId, workspaceId, status: 'VALIDATED' },
+      }),
+    ]);
+    if (pages.length !== value.facebookPageIds.length) {
+      throw new BadRequestException('Una o más Pages no están activas en este espacio');
+    }
+    if (!media) throw new BadRequestException('Media is not validated in this workspace');
+
+    const posts = await this.prisma.$transaction(
+      value.facebookPageIds.map((facebookPageId) =>
+        this.prisma.scheduledPost.create({
+          data: {
+            workspaceId,
+            facebookPageId,
+            mediaAssetId: value.mediaAssetId,
+            message: value.message,
+            firstComment: value.firstComment,
+            scheduledFor,
+            timezone: value.timezone,
+            status: value.publishNow ? 'QUEUED' : 'SCHEDULED',
+          },
+          include: this.include,
+        }),
+      ),
+    );
+
+    await Promise.all(
+      posts.map((post) => this.audit(userId, workspaceId, 'post.created', post.id)),
+    );
+    await Promise.all(
+      posts.map((post) =>
+        this.scheduling.enqueue(post.id, post.revision, value.publishNow ? null : scheduledFor),
+      ),
+    );
+    return { posts, count: posts.length };
+  }
   async list(workspaceId: string, query: unknown) {
     const value = postListQuerySchema.parse(query);
     const rows = await this.prisma.scheduledPost.findMany({
@@ -102,7 +164,27 @@ export class PostsService {
     });
     const hasMore = rows.length > value.limit;
     const data = hasMore ? rows.slice(0, value.limit) : rows;
-    return { data, nextCursor: hasMore ? data.at(-1)?.id : null };
+    const dataWithUrls = await Promise.all(
+      data.map(async (row) => {
+        let previewUrl: string | null = null;
+        if (row.mediaAsset?.storageKey) {
+          try {
+            if (row.mediaAsset.type === 'VIDEO') {
+              const thumbKey = `${row.mediaAsset.storageKey}_thumb.webp`;
+              if (await this.storage.exists(thumbKey)) {
+                previewUrl = await this.storage.presignDownload(thumbKey, 3600);
+              } else {
+                previewUrl = await this.storage.presignDownload(row.mediaAsset.storageKey, 3600);
+              }
+            } else {
+              previewUrl = await this.storage.presignDownload(row.mediaAsset.storageKey, 3600);
+            }
+          } catch {}
+        }
+        return { ...row, previewUrl };
+      }),
+    );
+    return { data: dataWithUrls, nextCursor: hasMore ? data.at(-1)?.id : null };
   }
   async get(workspaceId: string, id: string) {
     const post = await this.prisma.scheduledPost.findFirst({
@@ -110,7 +192,51 @@ export class PostsService {
       include: this.include,
     });
     if (!post) throw new NotFoundException();
-    return post;
+    let previewUrl: string | null = null;
+    let isVideoCleanedUp = false;
+    if (post.mediaAsset?.storageKey) {
+      try {
+        if (post.mediaAsset.type === 'VIDEO') {
+          const thumbKey = `${post.mediaAsset.storageKey}_thumb.webp`;
+          if (await this.storage.exists(thumbKey)) {
+            previewUrl = await this.storage.presignDownload(thumbKey, 3600);
+          } else {
+            previewUrl = await this.storage.presignDownload(post.mediaAsset.storageKey, 3600);
+          }
+          const rawExists = await this.storage.exists(post.mediaAsset.storageKey);
+          isVideoCleanedUp = !rawExists;
+        } else {
+          previewUrl = await this.storage.presignDownload(post.mediaAsset.storageKey, 3600);
+        }
+      } catch {}
+    }
+
+    let relatedPosts: any[] = [];
+    if (post.mediaAssetId) {
+      relatedPosts = await this.prisma.scheduledPost.findMany({
+        where: { mediaAssetId: post.mediaAssetId, workspaceId },
+        select: {
+          id: true,
+          status: true,
+          scheduledFor: true,
+          publishedAt: true,
+          facebookPermalink: true,
+          lastErrorCode: true,
+          lastErrorMessage: true,
+          facebookPage: {
+            select: {
+              id: true,
+              name: true,
+              pictureUrl: true,
+              accessStatus: true,
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+    }
+
+    return { ...post, previewUrl, relatedPosts, isVideoCleanedUp };
   }
   async update(userId: string, workspaceId: string, id: string, input: unknown) {
     const existing = await this.get(workspaceId, id);
@@ -190,18 +316,38 @@ export class PostsService {
     await this.audit(userId, workspaceId, 'post.publish_now', id);
     return updated;
   }
-  async cancel(userId: string, workspaceId: string, id: string) {
+  async cancel(userId: string, workspaceId: string, id: string, cancelAllPages = false) {
     const post = await this.get(workspaceId, id);
     if (!['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISH_FAILED', 'COMMENT_FAILED'].includes(post.status))
       throw new ConflictException();
-    await this.scheduling.cancel(id, post.revision);
-    const updated = await this.prisma.scheduledPost.update({
-      where: { id },
-      data: { status: 'CANCELLED', cancelledAt: new Date(), revision: { increment: 1 } },
-    });
-    await this.audit(userId, workspaceId, 'post.cancelled', id);
-    return updated;
+
+    const postsToCancel =
+      cancelAllPages && post.mediaAssetId
+        ? await this.prisma.scheduledPost.findMany({
+            where: {
+              mediaAssetId: post.mediaAssetId,
+              workspaceId,
+              status: { in: ['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISH_FAILED', 'COMMENT_FAILED'] },
+            },
+          })
+        : [post];
+
+    for (const p of postsToCancel) {
+      await this.scheduling.cancel(p.id, p.revision);
+      await this.prisma.scheduledPost.update({
+        where: { id: p.id },
+        data: { status: 'CANCELLED', cancelledAt: new Date(), revision: { increment: 1 } },
+      });
+      await this.audit(userId, workspaceId, 'post.cancelled', p.id);
+    }
+
+    if (post.mediaAssetId) {
+      await this.cleanupCancelledMediaAsset(post.mediaAssetId);
+    }
+
+    return { ok: true, cancelledCount: postsToCancel.length };
   }
+
   reschedule(userId: string, workspaceId: string, id: string, value: string) {
     return this.schedule(userId, workspaceId, id, value);
   }
@@ -230,6 +376,115 @@ export class PostsService {
     });
     await this.scheduling.enqueueComment(id, updated.revision);
     await this.audit(userId, workspaceId, 'post.retry_comment', id);
+    return updated;
+  }
+  async cleanupCancelledMediaAsset(mediaAssetId: string) {
+    try {
+      const media = await this.prisma.mediaAsset.findUnique({
+        where: { id: mediaAssetId },
+        include: { posts: { select: { id: true, status: true } } },
+      });
+
+      if (!media) return;
+
+      // Check if ANY post using this media is still active or published
+      const hasActiveOrPublished = media.posts.some((p) =>
+        [
+          'DRAFT',
+          'SCHEDULED',
+          'QUEUED',
+          'PUBLISHING',
+          'PROCESSING_MEDIA',
+          'PUBLISHED',
+          'COMPLETED',
+          'COMMENT_PENDING',
+          'PUBLISH_FAILED',
+          'COMMENT_FAILED',
+        ].includes(p.status),
+      );
+
+      // If all posts referencing this mediaAsset are CANCELLED (or deleted):
+      if (!hasActiveOrPublished) {
+        console.log(
+          `[Media Cleanup - Cancelled] All posts for media ${media.id} are cancelled. Deleting video AND image thumbnail from R2...`,
+        );
+
+        // 1. Delete main file (video or image) from R2
+        if (await this.storage.exists(media.storageKey)) {
+          await this.storage.delete(media.storageKey);
+          console.log(`[Media Cleanup - Cancelled] Deleted main media from R2: ${media.storageKey}`);
+        }
+
+        // 2. Delete WebP thumbnail from R2 if present
+        const thumbKey = `${media.storageKey}_thumb.webp`;
+        if (await this.storage.exists(thumbKey)) {
+          await this.storage.delete(thumbKey);
+          console.log(`[Media Cleanup - Cancelled] Deleted WebP thumbnail from R2: ${thumbKey}`);
+        }
+
+        // 3. Update mediaAsset status to DELETED
+        await this.prisma.mediaAsset.update({
+          where: { id: media.id },
+          data: { status: 'DELETED' },
+        });
+        console.log(`[Media Cleanup - Cancelled] Updated mediaAsset ${media.id} status to DELETED`);
+      } else {
+        // If there are still completed posts, run the standard cleanup check
+        await this.checkAndCleanupMediaAsset(mediaAssetId);
+      }
+    } catch (err) {
+      console.error('[Media Cleanup - Cancelled] Error cleaning up R2 assets on cancellation:', err);
+    }
+  }
+
+  async checkAndCleanupMediaAsset(mediaAssetId: string) {
+    try {
+      const media = await this.prisma.mediaAsset.findUnique({
+        where: { id: mediaAssetId },
+        include: { posts: { select: { id: true, status: true } } },
+      });
+
+      if (!media || media.type !== 'VIDEO' || media.posts.length === 0) return;
+
+      const hasPending = media.posts.some((p) =>
+        ['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISHING', 'PROCESSING_MEDIA'].includes(p.status),
+      );
+      const hasFailed = media.posts.some((p) =>
+        ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status),
+      );
+
+      // Only delete if NO posts are pending and NO posts are in error
+      if (!hasPending && !hasFailed) {
+        console.log(
+          `[Media Cleanup API] All pages completed/resolved for video ${media.id}. Deleting raw video from R2: ${media.storageKey}`,
+        );
+        if (await this.storage.exists(media.storageKey)) {
+          await this.storage.delete(media.storageKey);
+          console.log(`[Media Cleanup API] Deleted ${media.storageKey} from R2. Preserved WebP thumbnail.`);
+        }
+      }
+    } catch (err) {
+      console.error('[Media Cleanup API] Error checking/cleaning media asset:', err);
+    }
+  }
+
+  async ignore(userId: string, workspaceId: string, id: string) {
+    const post = await this.get(workspaceId, id);
+    await this.scheduling.cancel(id, post.revision);
+    const updated = await this.prisma.scheduledPost.update({
+      where: { id },
+      data: {
+        status: 'CANCELLED',
+        cancelledAt: new Date(),
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        revision: { increment: 1 },
+      },
+    });
+    await this.audit(userId, workspaceId, 'post.ignored', id);
+    if (post.mediaAssetId) {
+      await this.checkAndCleanupMediaAsset(post.mediaAssetId);
+    }
     return updated;
   }
   private audit(actorUserId: string, workspaceId: string, action: string, entityId: string) {

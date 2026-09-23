@@ -1,7 +1,7 @@
 import './globals.css';
 export const metadata = {
-  title: 'PagePilot',
-  description: 'Programa publicaciones en Facebook Pages',
+  title: 'Creando-Historias Fanpage',
+  description: 'Publica y programa contenido en Facebook Pages',
 };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

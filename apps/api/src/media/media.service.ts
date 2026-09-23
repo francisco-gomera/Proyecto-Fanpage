@@ -1,3 +1,7 @@
+import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
+import { optimizeVideo, getVideoMetadata, extractWebpThumbnail } from './video-optimizer';
 import {
   BadRequestException,
   ConflictException,
@@ -62,9 +66,18 @@ export class MediaService {
       where: { id },
       data: { status: 'VALIDATED', checksum: head.checksum },
     });
+    if (updated.type === 'VIDEO') {
+      void this.optimizeVideoAsset(updated.id, workspaceId, updated.storageKey);
+    }
     return this.safe(updated);
   }
-  async get(workspaceId: string, id: string) {
+    async getUrl(workspaceId: string, id: string) {
+    const value = await this.prisma.mediaAsset.findFirst({ where: { id, workspaceId } });
+    if (!value) throw new NotFoundException();
+    const url = await this.storage.presignDownload(value.storageKey, 3600);
+    return { url, type: value.type, mimeType: value.mimeType };
+  }
+async get(workspaceId: string, id: string) {
     const value = await this.prisma.mediaAsset.findFirst({ where: { id, workspaceId } });
     if (!value) throw new NotFoundException();
     return this.safe(value);
@@ -80,7 +93,72 @@ export class MediaService {
     await this.prisma.mediaAsset.update({ where: { id }, data: { status: 'DELETED' } });
     return { ok: true };
   }
-  private safe(value: any) {
+  private async optimizeVideoAsset(id: string, workspaceId: string, storageKey: string) {
+    const tmpDir = os.tmpdir();
+    const inputPath = path.join(tmpDir, `raw_${id}.mp4`);
+    const outputPath = path.join(tmpDir, `opt_${id}.mp4`);
+    const thumbPath = path.join(tmpDir, `thumb_${id}.webp`);
+    const thumbStorageKey = `${storageKey}_thumb.webp`;
+
+    try {
+      console.log(`[Video Processing] Downloading video ${id} from R2...`);
+      await this.storage.downloadToFile(storageKey, inputPath);
+
+      // 1. Extract metadata and calculate 50% timestamp
+      const meta = await getVideoMetadata(inputPath);
+      const durationSec = meta.durationSec;
+      const targetSec = durationSec > 1 ? durationSec * 0.5 : Math.max(0.1, durationSec * 0.5);
+
+      console.log(
+        `[Video Thumbnail] Extracting WebP thumbnail at 50% (${targetSec.toFixed(1)}s of ${durationSec.toFixed(1)}s) for ${id}...`,
+      );
+      await extractWebpThumbnail(inputPath, thumbPath, targetSec);
+
+      // Upload WebP thumbnail to R2
+      await this.storage.uploadFromFile(thumbStorageKey, thumbPath, 'image/webp');
+      console.log(`[Video Thumbnail] Uploaded WebP thumbnail to R2: ${thumbStorageKey}`);
+
+      // 2. Compress video to MP4 (H.264 / AAC / faststart)
+      console.log(`[Video Optimizer] Compressing video ${id} for minimal R2 storage and fast Facebook ingestion...`);
+      await optimizeVideo(inputPath, outputPath);
+
+      const stats = await fs.promises.stat(outputPath);
+      const original = await this.prisma.mediaAsset.findUnique({ where: { id }, select: { sizeBytes: true } });
+      const origSize = Number(original?.sizeBytes ?? 0);
+
+      const updateData: any = {
+        durationMs: durationSec > 0 ? Math.round(durationSec * 1000) : undefined,
+        width: meta.width ?? undefined,
+        height: meta.height ?? undefined,
+      };
+
+      if (stats.size > 0 && (origSize === 0 || stats.size < origSize)) {
+        await this.storage.uploadFromFile(storageKey, outputPath, 'video/mp4');
+        updateData.sizeBytes = BigInt(stats.size);
+        updateData.mimeType = 'video/mp4';
+        await this.prisma.mediaAsset.update({
+          where: { id },
+          data: updateData,
+        });
+        const savedPercent = origSize > 0 ? (((origSize - stats.size) / origSize) * 100).toFixed(1) : 'N/A';
+        console.log(`[Video Optimizer] Media ${id} optimized: ${origSize} -> ${stats.size} bytes (${savedPercent}% saved in R2)`);
+      } else {
+        await this.prisma.mediaAsset.update({
+          where: { id },
+          data: updateData,
+        });
+        console.log(`[Video Optimizer] Media ${id} kept original size (${origSize} bytes)`);
+      }
+    } catch (err) {
+      console.error(`[Video Processing Error] Notice for ${id}:`, err);
+    } finally {
+      await fs.promises.unlink(inputPath).catch(() => {});
+      await fs.promises.unlink(outputPath).catch(() => {});
+      await fs.promises.unlink(thumbPath).catch(() => {});
+    }
+  }
+
+private safe(value: any) {
     return {
       id: value.id,
       type: value.type,

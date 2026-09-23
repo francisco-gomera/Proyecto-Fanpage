@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   canCommentAsPage,
   canPublishToPage,
+  createPostBatchSchema,
   createPostSchema,
   jobIds,
   selectPagesSchema,
@@ -28,4 +29,32 @@ describe('contracts', () => {
   });
   it('rejects duplicate onboarding selection', () =>
     expect(() => selectPagesSchema.parse({ pageIds: ['p1', 'p1'] })).toThrow());
+  it('validates batch destinations and scheduling intent', () => {
+    const common = {
+      mediaAssetId: 'm1',
+      message: 'Historia',
+      timezone: 'America/La_Paz',
+    };
+    expect(
+      createPostBatchSchema.parse({
+        ...common,
+        facebookPageIds: ['p1', 'p2'],
+        publishNow: true,
+      }).facebookPageIds,
+    ).toEqual(['p1', 'p2']);
+    expect(() =>
+      createPostBatchSchema.parse({
+        ...common,
+        facebookPageIds: ['p1', 'p1'],
+        publishNow: true,
+      }),
+    ).toThrow();
+    expect(() =>
+      createPostBatchSchema.parse({
+        ...common,
+        facebookPageIds: ['p1'],
+        publishNow: false,
+      }),
+    ).toThrow();
+  });
 });

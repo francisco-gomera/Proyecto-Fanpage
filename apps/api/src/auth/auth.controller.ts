@@ -70,6 +70,7 @@ export class AuthController {
       });
       response.redirect(`${process.env.WEB_URL}${result.nextPath}`);
     } catch (error) {
+      console.error('[Meta OAuth Callback Error]:', error);
       response.clearCookie('oauth_state', { path: '/v1/auth/meta/callback' });
       const failure = this.oauthFailure(error);
       const query = new URLSearchParams({ error: failure.code });

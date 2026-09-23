@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import dns from 'node:dns';
+dns.setDefaultResultOrder('ipv4first');
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';

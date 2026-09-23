@@ -39,6 +39,25 @@ export const createPostSchema = z.object({
     }
   }, 'Invalid IANA timezone'),
 });
+export const createPostBatchSchema = createPostSchema
+  .omit({ facebookPageId: true })
+  .extend({
+    facebookPageIds: z
+      .array(z.string().min(1))
+      .min(1, 'Selecciona al menos una Page')
+      .max(100, 'No puedes seleccionar más de 100 Pages')
+      .refine((ids) => new Set(ids).size === ids.length, 'Duplicate Page IDs'),
+    publishNow: z.boolean().default(false),
+  })
+  .superRefine((value, context) => {
+    if (!value.publishNow && !value.scheduledFor) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['scheduledFor'],
+        message: 'La fecha programada es obligatoria',
+      });
+    }
+  });
 export const updatePostSchema = createPostSchema.partial();
 export const postListQuerySchema = z.object({
   cursor: z.string().optional(),
@@ -49,6 +68,7 @@ export const postListQuerySchema = z.object({
   status: z.enum(postStatuses).optional(),
 });
 export type CreatePostInput = z.infer<typeof createPostSchema>;
+export type CreatePostBatchInput = z.infer<typeof createPostBatchSchema>;
 export type PresignMediaInput = z.infer<typeof presignMediaSchema>;
 
 export const metaAuthIntents = ['SIGNUP_OR_LOGIN', 'REAUTHORIZE'] as const;

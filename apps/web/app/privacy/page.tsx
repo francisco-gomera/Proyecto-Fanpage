@@ -5,8 +5,8 @@ export default function Privacy() {
         <div className="eyebrow">Legal</div>
         <h1>Política de privacidad</h1>
         <p>
-          PagePilot usa los datos autorizados por el usuario únicamente para mostrar sus Facebook
-          Pages, almacenar su configuración y publicar el contenido que programe.
+          Creando-Historias Fanpage usa los datos autorizados por el usuario únicamente para mostrar
+          sus Facebook Pages, almacenar su configuración y publicar el contenido que programe.
         </p>
         <p>
           Los tokens se cifran en el servidor. No se venden datos personales ni se exponen tokens al

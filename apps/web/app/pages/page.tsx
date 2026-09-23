@@ -15,9 +15,12 @@ type SyncResult = {
 
 export default function Pages() {
   const [pages, setPages] = useState<SafeFacebookPageDto[]>([]);
+  const [selectedAvailable, setSelectedAvailable] = useState<Set<string>>(new Set());
+  const [savingAvailable, setSavingAvailable] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
+
   const groups = useMemo(
     () => ({
       selected: pages.filter(
@@ -30,6 +33,16 @@ export default function Pages() {
     }),
     [pages],
   );
+
+  const publishableAvailable = useMemo(
+    () => groups.available.filter((page) => page.canPublish),
+    [groups.available],
+  );
+
+  const allAvailableSelected =
+    publishableAvailable.length > 0 &&
+    publishableAvailable.every((page) => selectedAvailable.has(page.id));
+
   const lastSync = pages
     .map((page) => page.lastSyncedAt)
     .filter(Boolean)
@@ -83,6 +96,76 @@ export default function Pages() {
     }
   }
 
+  function toggleAvailable(pageId: string) {
+    setSelectedAvailable((current) => {
+      const next = new Set(current);
+      if (next.has(pageId)) {
+        next.delete(pageId);
+      } else {
+        next.add(pageId);
+      }
+      return next;
+    });
+  }
+
+  function toggleSelectAllAvailable() {
+    if (allAvailableSelected) {
+      setSelectedAvailable(new Set());
+    } else {
+      setSelectedAvailable(new Set(publishableAvailable.map((page) => page.id)));
+    }
+  }
+
+  async function saveSelectedAvailable() {
+    if (selectedAvailable.size === 0) return;
+    setSavingAvailable(true);
+    setError('');
+    try {
+      const ids = Array.from(selectedAvailable);
+      const results = await Promise.allSettled(
+        ids.map((id) =>
+          api<SafeFacebookPageDto>(`/facebook/pages/${id}/selection`, {
+            method: 'PATCH',
+            body: JSON.stringify({ selected: true }),
+          }),
+        ),
+      );
+
+      const succeeded: SafeFacebookPageDto[] = [];
+      const failedIds: string[] = [];
+
+      results.forEach((res, index) => {
+        if (res.status === 'fulfilled') {
+          succeeded.push(res.value);
+        } else {
+          const failedId = ids[index];
+          if (failedId) failedIds.push(failedId);
+        }
+      });
+
+      if (succeeded.length > 0) {
+        const updatedMap = new Map(succeeded.map((p) => [p.id, p]));
+        setPages((current) => current.map((item) => updatedMap.get(item.id) ?? item));
+        setSelectedAvailable(new Set(failedIds));
+        setNotice(
+          `${succeeded.length} ${
+            succeeded.length === 1 ? 'Page activada' : 'Pages activadas'
+          } correctamente.`,
+        );
+      }
+
+      if (failedIds.length > 0) {
+        setError(`No se pudieron activar ${failedIds.length} de las Pages seleccionadas.`);
+      }
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : 'No se pudieron guardar las Pages seleccionadas.',
+      );
+    } finally {
+      setSavingAvailable(false);
+    }
+  }
+
   useEffect(() => {
     void load();
   }, []);
@@ -109,18 +192,173 @@ export default function Pages() {
       </div>
       {error && <div className="error">{error}</div>}
       {notice && <div className="success">{notice}</div>}
+
       <PageGroup
         title="Seleccionadas"
         pages={groups.selected}
         empty="No hay Pages activadas para publicar."
         onSelection={setSelected}
       />
-      <PageGroup
-        title="Disponibles"
-        pages={groups.available}
-        empty="No hay Pages nuevas disponibles."
-        onSelection={setSelected}
-      />
+
+      <section style={{ marginBottom: 30 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
+          <div>
+            <h2 style={{ margin: 0 }}>
+              Disponibles {groups.available.length > 0 ? `(${groups.available.length})` : ''}
+            </h2>
+            <p className="muted" style={{ margin: '4px 0 0', fontSize: 14 }}>
+              Pages detectadas en tu cuenta de Facebook que puedes activar para publicar.
+            </p>
+          </div>
+
+          {groups.available.length > 0 && (
+            <div className="actions" style={{ alignItems: 'center' }}>
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  cursor: publishableAvailable.length > 0 ? 'pointer' : 'not-allowed',
+                  fontSize: 14,
+                  fontWeight: 600,
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  background: '#f4f7f4',
+                  border: '1px solid var(--line)',
+                  userSelect: 'none',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  style={{
+                    width: 17,
+                    height: 17,
+                    accentColor: 'var(--green)',
+                    cursor: 'pointer',
+                  }}
+                  checked={allAvailableSelected}
+                  disabled={publishableAvailable.length === 0}
+                  onChange={toggleSelectAllAvailable}
+                />
+                <span>
+                  {allAvailableSelected
+                    ? 'Deseleccionar todas'
+                    : `Seleccionar todas (${publishableAvailable.length})`}
+                </span>
+              </label>
+
+              <button
+                className="btn"
+                disabled={selectedAvailable.size === 0 || savingAvailable}
+                onClick={saveSelectedAvailable}
+              >
+                {savingAvailable
+                  ? 'Guardando…'
+                  : `Guardar seleccionadas (${selectedAvailable.size})`}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {!groups.available.length && (
+          <p className="muted">No hay Pages nuevas disponibles.</p>
+        )}
+
+        <div className="grid">
+          {groups.available.map((page) => {
+            const isChecked = selectedAvailable.has(page.id);
+            return (
+              <article
+                className="card"
+                key={page.id}
+                style={{
+                  border: isChecked ? '1.5px solid var(--green)' : '1px solid var(--line)',
+                  transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+                  boxShadow: isChecked ? '0 4px 12px rgba(31, 107, 79, 0.12)' : undefined,
+                }}
+              >
+                <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                  {page.pictureUrl && (
+                    <img
+                      src={page.pictureUrl}
+                      alt=""
+                      width="48"
+                      height="48"
+                      style={{ borderRadius: 12 }}
+                    />
+                  )}
+                  <div style={{ flex: 1 }}>
+                    <h3 style={{ margin: 0 }}>{page.name}</h3>
+                    <span className={`badge ${page.accessStatus === 'ACTIVE' ? '' : 'warn'}`}>
+                      {page.accessStatus}
+                    </span>
+                  </div>
+                </div>
+                <p className="muted">
+                  Última detección:{' '}
+                  {page.lastSeenAt ? new Date(page.lastSeenAt).toLocaleString() : 'sin datos'}
+                </p>
+                <p className="muted">
+                  {page.canPublish ? 'Lista para publicar' : 'Sin capacidad para publicar'} ·{' '}
+                  {page.canComment ? 'puede comentar' : 'sin capacidad para comentar'}
+                </p>
+
+                {page.canPublish ? (
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      marginTop: 10,
+                      padding: '9px 12px',
+                      borderRadius: 8,
+                      background: isChecked ? 'var(--mint)' : '#f4f7f4',
+                      border: `1px solid ${isChecked ? 'var(--green)' : 'var(--line)'}`,
+                      cursor: 'pointer',
+                      userSelect: 'none',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      style={{
+                        width: 18,
+                        height: 18,
+                        accentColor: 'var(--green)',
+                        cursor: 'pointer',
+                      }}
+                      checked={isChecked}
+                      onChange={() => toggleAvailable(page.id)}
+                    />
+                    <span
+                      style={{
+                        fontWeight: 650,
+                        fontSize: 14,
+                        color: isChecked ? 'var(--green)' : 'var(--ink)',
+                      }}
+                    >
+                      {isChecked ? 'Seleccionada para activar' : 'Seleccionar'}
+                    </span>
+                  </label>
+                ) : (
+                  <p className="error" style={{ margin: '10px 0 0', fontSize: 13 }}>
+                    Falta capacidad para publicar en esta Page.
+                  </p>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
       <PageGroup
         title="Requieren atención"
         pages={groups.attention}

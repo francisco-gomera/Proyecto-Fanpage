@@ -12,7 +12,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="layout">
       <aside className="sidebar">
         <div className="brand">
-          PagePilot<small>Facebook Publisher</small>
+          Creando-Historias Fanpage<small>Publicador de Facebook Pages</small>
         </div>
         <nav className="nav">
           {links.map(([href, label, Icon]) => (
