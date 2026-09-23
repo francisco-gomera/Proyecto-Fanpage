@@ -61,7 +61,7 @@ export const createPostBatchSchema = createPostSchema
 export const updatePostSchema = createPostSchema.partial();
 export const postListQuerySchema = z.object({
   cursor: z.string().optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
+  limit: z.coerce.number().int().min(1).max(1000).default(50),
   from: z.string().datetime().optional(),
   to: z.string().datetime().optional(),
   pageId: z.string().optional(),

@@ -1,3 +1,11 @@
+import { Agent, setGlobalDispatcher } from 'undici';
+setGlobalDispatcher(
+  new Agent({
+    keepAliveTimeout: 15000,
+    keepAliveMaxTimeout: 30000,
+    connections: 50,
+  }),
+);
 import 'reflect-metadata';
 import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');

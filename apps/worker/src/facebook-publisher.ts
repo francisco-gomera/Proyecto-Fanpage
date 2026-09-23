@@ -52,12 +52,20 @@ export class MetaFacebookPublisher implements FacebookPublisher {
         fbtrace_id?: string;
       };
     };
+    const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+
+    // Micro-pacing with jitter to avoid simultaneous millisecond socket spikes on Windows Winsock
+    if (!isTest) {
+      const initialJitter = Math.floor(Math.random() * 80) + 20;
+      await new Promise((resolve) => setTimeout(resolve, initialJitter));
+    }
+
     let response: Response | undefined;
     let result: GraphResult | undefined;
     let lastFailure: unknown;
 
-    // Retry up to 3 times for transient socket/network errors (e.g. EACCES, ECONNRESET, fetch failed on Windows)
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // Retry up to 5 times with exponential backoff & jitter for transient network or Meta errors
+    for (let attempt = 0; attempt < 5; attempt++) {
       try {
         response = await fetch(url, {
           method,
@@ -65,12 +73,23 @@ export class MetaFacebookPublisher implements FacebookPublisher {
           body: body ? new URLSearchParams(body) : undefined,
         });
         result = (await response.json()) as GraphResult;
+
+        // If Meta returned a transient rate limit or 5xx server error, wait and retry
+        if (result?.error?.is_transient || response.status === 429 || response.status >= 500) {
+          if (attempt < 4 && !isTest) {
+            const delay = Math.floor(300 * Math.pow(1.8, attempt)) + Math.floor(Math.random() * 200);
+            await new Promise((resolve) => setTimeout(resolve, delay));
+            continue;
+          }
+        }
+
         lastFailure = undefined;
         break;
       } catch (failure) {
         lastFailure = failure;
-        if (attempt < 2) {
-          await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+        if (attempt < 4) {
+          const delay = isTest ? 0 : Math.floor(250 * Math.pow(1.8, attempt)) + Math.floor(Math.random() * 200);
+          await new Promise((resolve) => setTimeout(resolve, delay));
           continue;
         }
       }

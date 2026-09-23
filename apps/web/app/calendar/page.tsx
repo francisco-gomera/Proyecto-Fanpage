@@ -184,7 +184,7 @@ export default function Calendar() {
       try {
         setLoading(true);
         const [postsRes, pagesRes] = await Promise.all([
-          api<{ data: CalendarPost[] }>('/posts?limit=100'),
+          api<{ data: CalendarPost[] }>('/posts?limit=1000'),
           api<SafeFacebookPageDto[]>('/facebook/pages').catch(() => []),
         ]);
         setPosts(postsRes.data);

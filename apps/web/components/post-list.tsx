@@ -33,7 +33,7 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
   const [pendingIds, setPendingIds] = useState<string[]>([]);
 
   function loadPosts() {
-    api<{ data: Post[] }>('/posts?limit=100')
+    api<{ data: Post[] }>('/posts?limit=1000')
       .then((x) => setPosts(x.data))
       .catch((e) => setError(e.message));
   }

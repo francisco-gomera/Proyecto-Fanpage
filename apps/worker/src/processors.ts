@@ -121,7 +121,7 @@ export class Processors {
           jobId: jobIds.process(post.id, post.revision),
           delay: 15000,
           priority: 5,
-          attempts: 20,
+          attempts: 30,
           backoff: { type: 'exponential', delay: 10000 },
           removeOnComplete: { age: 86400, count: 1000 },
         });

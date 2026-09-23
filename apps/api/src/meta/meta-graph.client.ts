@@ -1,3 +1,4 @@
+import * as fs from 'node:fs';
 import { Injectable } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
 import type { MetaApiError } from '@fanpage/contracts';
@@ -65,9 +66,24 @@ export class MetaGraphClient {
     url.searchParams.set('client_secret', process.env.META_APP_SECRET!);
     url.searchParams.set('redirect_uri', process.env.META_REDIRECT_URI!);
     url.searchParams.set('code', code);
-    const response = await fetch(url);
-    const body = (await response.json()) as { access_token?: string; expires_in?: number };
-    if (!response.ok || !body.access_token) throw new Error('Meta token exchange failed');
+    let response: Response;
+    let body: { access_token?: string; expires_in?: number; error?: any };
+    try {
+      response = await fetch(url);
+      body = (await response.json()) as any;
+    } catch (netErr: any) {
+      const errLog = `[exchangeCode Network Error] ${new Date().toISOString()}: ${netErr?.message} ${netErr?.stack}\n`;
+      fs.appendFileSync('oauth_error.log', errLog);
+      console.error(errLog);
+      throw netErr;
+    }
+
+    if (!response.ok || !body.access_token) {
+      const errLog = `[exchangeCode Response Error] ${new Date().toISOString()}: status=${response.status}, body=${JSON.stringify(body)}\n`;
+      fs.appendFileSync('oauth_error.log', errLog);
+      console.error(errLog);
+      throw new Error(`Meta token exchange failed (${response.status}): ${body?.error?.message || JSON.stringify(body)}`);
+    }
     return { token: body.access_token, expiresIn: body.expires_in };
   }
   inspectToken(token: string) {

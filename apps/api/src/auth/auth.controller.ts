@@ -69,8 +69,10 @@ export class AuthController {
         path: '/',
       });
       response.redirect(`${process.env.WEB_URL}${result.nextPath}`);
-    } catch (error) {
-      console.error('[Meta OAuth Callback Error]:', error);
+    } catch (error: any) {
+      const errLog = `[Meta OAuth Callback Error] ${new Date().toISOString()}: ${error?.message || error} ${error?.stack}\n`;
+      require('node:fs').appendFileSync('oauth_error.log', errLog);
+      console.error(errLog);
       response.clearCookie('oauth_state', { path: '/v1/auth/meta/callback' });
       const failure = this.oauthFailure(error);
       const query = new URLSearchParams({ error: failure.code });

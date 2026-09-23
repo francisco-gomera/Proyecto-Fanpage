@@ -36,22 +36,102 @@ async function bootstrap() {
     'maintenance',
     async (job) => {
       if (job.name !== 'reconcile-scheduled-posts') return;
+      const now = new Date();
+
+      // 1. Reconcile overdue SCHEDULED or QUEUED posts
       const overdue = await db.scheduledPost.findMany({
-        where: { status: { in: ['SCHEDULED', 'QUEUED'] }, scheduledFor: { lte: new Date() } },
+        where: { status: { in: ['SCHEDULED', 'QUEUED'] }, scheduledFor: { lte: now } },
         select: { id: true, revision: true },
       });
-      for (const post of overdue)
+      for (const post of overdue) {
         await queue.add(
           'publish-media',
           { version: 1, postId: post.id, revision: post.revision },
           {
             jobId: jobIds.publish(post.id, post.revision),
-            attempts: 5,
+            priority: 1,
+            attempts: 10,
+            backoff: { type: 'exponential', delay: 8000 },
+            removeOnComplete: { age: 86400, count: 1000 },
+            removeOnFail: false,
+          },
+        );
+      }
+
+      // 2. Auto-heal stuck PROCESSING_MEDIA posts (no update in last 60 seconds)
+      const stuckProcessing = await db.scheduledPost.findMany({
+        where: {
+          status: 'PROCESSING_MEDIA',
+          updatedAt: { lte: new Date(now.getTime() - 60000) },
+        },
+        select: { id: true, revision: true },
+      });
+      for (const post of stuckProcessing) {
+        await queue.add(
+          'check-media-processing',
+          { version: 1, postId: post.id, revision: post.revision },
+          {
+            jobId: jobIds.process(post.id, post.revision),
+            priority: 5,
+            attempts: 30,
+            backoff: { type: 'exponential', delay: 10000 },
+            removeOnComplete: { age: 86400, count: 1000 },
+          },
+        );
+      }
+
+      // 3. Auto-heal temporary network/transient failures in PUBLISH_FAILED (created within last 2 hours)
+      const transientFailed = await db.scheduledPost.findMany({
+        where: {
+          status: 'PUBLISH_FAILED',
+          updatedAt: { gte: new Date(now.getTime() - 2 * 3600 * 1000) },
+          lastErrorCode: { in: ['META_NETWORK_ERROR', 'EACCES', 'ECONNRESET', 'ETIMEDOUT', 'FETCH_FAILED', '429', '500', '502', '503', '504'] },
+        },
+        select: { id: true, revision: true },
+      });
+      for (const post of transientFailed) {
+        await db.scheduledPost.update({
+          where: { id: post.id },
+          data: { status: 'QUEUED', lastErrorMessage: 'Auto-recuperando publicación por fallo transitorio...' },
+        });
+        await queue.add(
+          'publish-media',
+          { version: 1, postId: post.id, revision: post.revision },
+          {
+            jobId: jobIds.publish(post.id, post.revision),
+            priority: 1,
+            attempts: 10,
+            backoff: { type: 'exponential', delay: 8000 },
+            removeOnComplete: { age: 86400, count: 1000 },
+            removeOnFail: false,
+          },
+        );
+      }
+
+      // 4. Auto-heal stuck or failed comments
+      const stuckComments = await db.scheduledPost.findMany({
+        where: {
+          status: { in: ['COMMENT_PENDING', 'COMMENT_FAILED'] },
+          firstComment: { not: null },
+          facebookCommentId: null,
+          updatedAt: { lte: new Date(now.getTime() - 60000) },
+        },
+        select: { id: true, revision: true },
+      });
+      for (const post of stuckComments) {
+        await queue.add(
+          'publish-first-comment',
+          { version: 1, postId: post.id, revision: post.revision },
+          {
+            jobId: jobIds.comment(post.id, post.revision),
+            priority: 3,
+            attempts: 10,
             backoff: { type: 'exponential', delay: 5000 },
             removeOnComplete: { age: 86400, count: 1000 },
             removeOnFail: false,
           },
         );
+      }
     },
     { connection },
   );
