@@ -1,3 +1,11 @@
+import { Agent, setGlobalDispatcher } from 'undici';
+setGlobalDispatcher(
+  new Agent({
+    keepAliveTimeout: 15000,
+    keepAliveMaxTimeout: 30000,
+    connections: 50,
+  }),
+);
 import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');
 import { parseServerEnv } from '@fanpage/config';
@@ -21,7 +29,7 @@ async function bootstrap() {
       if (job.name === 'publish-first-comment') return processors.comment(job);
       throw new Error(`Unknown job ${job.name}`);
     },
-    { connection, concurrency: 5 },
+    { connection, concurrency: 15 },
   );
   const maintenance = new Queue('maintenance', { connection });
   const maintenanceWorker = new Worker(

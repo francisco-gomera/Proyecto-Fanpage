@@ -52,16 +52,32 @@ export class MetaFacebookPublisher implements FacebookPublisher {
         fbtrace_id?: string;
       };
     };
-    let response: Response;
-    let result: GraphResult;
-    try {
-      response = await fetch(url, {
-        method,
-        headers: body ? { 'content-type': 'application/x-www-form-urlencoded' } : undefined,
-        body: body ? new URLSearchParams(body) : undefined,
-      });
-      result = (await response.json()) as GraphResult;
-    } catch (failure) {
+    let response: Response | undefined;
+    let result: GraphResult | undefined;
+    let lastFailure: unknown;
+
+    // Retry up to 3 times for transient socket/network errors (e.g. EACCES, ECONNRESET, fetch failed on Windows)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        response = await fetch(url, {
+          method,
+          headers: body ? { 'content-type': 'application/x-www-form-urlencoded' } : undefined,
+          body: body ? new URLSearchParams(body) : undefined,
+        });
+        result = (await response.json()) as GraphResult;
+        lastFailure = undefined;
+        break;
+      } catch (failure) {
+        lastFailure = failure;
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+          continue;
+        }
+      }
+    }
+
+    if (lastFailure) {
+      const failure = lastFailure;
       const cause = failure instanceof Error ? failure.cause : undefined;
       const rawCode =
         cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;

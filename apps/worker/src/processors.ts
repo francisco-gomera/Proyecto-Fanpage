@@ -120,6 +120,7 @@ export class Processors {
         await this.queue.add('check-media-processing', job.data, {
           jobId: jobIds.process(post.id, post.revision),
           delay: 15000,
+          priority: 5,
           attempts: 20,
           backoff: { type: 'exponential', delay: 10000 },
           removeOnComplete: { age: 86400, count: 1000 },
@@ -240,6 +241,7 @@ export class Processors {
         { version: 1, postId, revision },
         {
           jobId: jobIds.comment(postId, revision),
+          priority: 3,
           attempts: 5,
           backoff: { type: 'exponential', delay: 5000 },
           removeOnComplete: { age: 86400, count: 1000 },

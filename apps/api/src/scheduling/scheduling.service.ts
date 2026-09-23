@@ -26,6 +26,7 @@ export class SchedulingService implements OnModuleDestroy {
       {
         jobId: jobIds.publish(postId, revision),
         delay,
+        priority: 1,
         attempts: 5,
         backoff: { type: 'exponential', delay: 5000 },
         removeOnComplete: { age: 86400, count: 1000 },
@@ -43,6 +44,7 @@ export class SchedulingService implements OnModuleDestroy {
       { version: 1, postId, revision },
       {
         jobId: jobIds.comment(postId, revision),
+        priority: 3,
         attempts: 5,
         backoff: { type: 'exponential', delay: 5000 },
         removeOnComplete: { age: 86400, count: 1000 },
