@@ -16,10 +16,11 @@
     "@fanpage/config": "workspace:*",
     "@fanpage/contracts": "workspace:*",
     "@fanpage/database": "workspace:*",
+    "@fanpage/logger": "workspace:*",
     "@fanpage/security": "workspace:*",
     "bullmq": "^5.58.5",
     "ioredis": "^5.7.0",
-    "@fanpage/logger": "workspace:*"
+    "undici": "^8.11.0"
   },
   "devDependencies": {
     "tsx": "^4.20.5"

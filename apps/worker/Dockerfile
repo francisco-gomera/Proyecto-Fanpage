@@ -16,7 +16,7 @@ COPY apps/web/ ./apps/web/
 
 RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @fanpage/database generate
-RUN pnpm --filter @fanpage/worker build
+RUN pnpm exec turbo build --filter=@fanpage/worker...
 
 RUN pnpm prune --prod
 

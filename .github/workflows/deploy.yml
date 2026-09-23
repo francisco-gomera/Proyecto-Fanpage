@@ -11,9 +11,11 @@ on:
         options:
           - staging
           - production
-  push:
-    branches:
-      - main
+  workflow_run:
+    workflows: ['CI']
+    branches: [main]
+    types:
+      - completed
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -23,6 +25,7 @@ jobs:
   build-and-deploy:
     name: Build & Deploy Container Images
     runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     environment: ${{ github.event.inputs.environment || 'production' }}
 
     steps:

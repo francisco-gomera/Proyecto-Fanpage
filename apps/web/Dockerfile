@@ -17,7 +17,7 @@ COPY packages/ ./packages/
 COPY apps/web/ ./apps/web/
 
 RUN pnpm install --frozen-lockfile
-RUN pnpm --filter @fanpage/web build
+RUN pnpm exec turbo build --filter=@fanpage/web...
 
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app

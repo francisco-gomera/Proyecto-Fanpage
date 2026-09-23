@@ -91,6 +91,9 @@ importers:
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
+      undici:
+        specifier: ^8.11.0
+        version: 8.11.0
       zod:
         specifier: ^4.1.11
         version: 4.6.5
@@ -162,6 +165,9 @@ importers:
       ioredis:
         specifier: ^5.7.0
         version: 5.11.1
+      undici:
+        specifier: ^8.11.0
+        version: 8.11.0
     devDependencies:
       tsx:
         specifier: ^4.20.5
@@ -3658,6 +3664,13 @@ packages:
         integrity: sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w==,
       }
 
+  undici@8.11.0:
+    resolution:
+      {
+        integrity: sha512-AdzuGcAkzhbha3GgCSoUBx2P0quwym6qdFNCQz/fDGZc8w9XJ741wHUbt2kTmfPz+ZIOMkySFkiY7RXmiDDC8w==,
+      }
+    engines: { node: '>=22.19.0' }
+
   unpipe@1.0.0:
     resolution:
       {
@@ -5899,6 +5912,8 @@ snapshots:
   uint8array-extras@1.5.0: {}
 
   undici-types@7.18.2: {}
+
+  undici@8.11.0: {}
 
   unpipe@1.0.0: {}
 
