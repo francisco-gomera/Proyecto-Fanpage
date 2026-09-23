@@ -14,7 +14,8 @@
     "typecheck": "turbo typecheck",
     "test": "turbo test",
     "db:generate": "pnpm --filter @fanpage/database generate",
-    "db:migrate": "pnpm --filter @fanpage/database migrate"
+    "db:migrate": "pnpm --filter @fanpage/database migrate",
+    "db:migrate:deploy": "pnpm --filter @fanpage/database migrate:deploy"
   },
   "devDependencies": {
     "@eslint/js": "^9.36.0",

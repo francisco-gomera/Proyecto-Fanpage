@@ -11,7 +11,10 @@ const securityHeaders = [
   { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
 ];
 
+const isStandalone = process.env.STANDALONE === 'true' || process.env.DOCKER_BUILD === '1';
+
 const config: NextConfig = {
+  ...(isStandalone ? { output: 'standalone' as const } : {}),
   outputFileTracingRoot: path.resolve(__dirname, '../..'),
   async headers() {
     return [
