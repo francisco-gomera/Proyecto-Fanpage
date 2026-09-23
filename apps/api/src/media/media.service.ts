@@ -51,10 +51,21 @@ export class MediaService {
   }
   async complete(workspaceId: string, id: string) {
     const media = await this.prisma.mediaAsset.findFirst({ where: { id, workspaceId } });
-    if (!media) throw new NotFoundException();
+    if (!media) throw new NotFoundException('Recurso no encontrado');
+    if (media.status === 'VALIDATED') {
+      return this.safe(media);
+    }
     if (media.status !== 'PENDING_UPLOAD' && media.status !== 'UPLOADED')
       throw new ConflictException('Media cannot be completed');
-    const head = await this.storage.head(media.storageKey);
+
+    let head;
+    try {
+      head = await this.storage.head(media.storageKey);
+    } catch (err: any) {
+      console.error(`[Media Complete Error] Head check failed for ${id} (${media.storageKey}):`, err);
+      throw new BadRequestException('El archivo subido aún no está disponible en almacenamiento. Inténtalo de nuevo.');
+    }
+
     if (
       head.sizeBytes !== Number(media.sizeBytes) ||
       (head.contentType && head.contentType !== media.mimeType)

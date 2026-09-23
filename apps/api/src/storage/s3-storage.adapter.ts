@@ -50,12 +50,29 @@ export class S3StorageAdapter implements ObjectStoragePort {
     }
   }
   async head(key: string) {
-    const value = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
-    return {
-      sizeBytes: value.ContentLength ?? 0,
-      contentType: value.ContentType,
-      checksum: value.ChecksumSHA256 ?? value.ETag,
-    };
+    let lastError: any;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        const value = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+        return {
+          sizeBytes: value.ContentLength ?? 0,
+          contentType: value.ContentType,
+          checksum: value.ChecksumSHA256 ?? value.ETag,
+        };
+      } catch (err: any) {
+        lastError = err;
+        const isNotFound =
+          err.name === 'NotFound' ||
+          err.name === 'NoSuchKey' ||
+          err.$metadata?.httpStatusCode === 404;
+        if (isNotFound && attempt < 4) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastError;
   }
   async delete(key: string) {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));

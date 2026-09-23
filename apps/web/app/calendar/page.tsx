@@ -481,57 +481,61 @@ export default function Calendar() {
 
         {/* VIEW: MONTH */}
         {!loading && viewMode === 'month' && (
-          <div className="month-grid">
-            {WEEKDAY_NAMES.map((name) => (
-              <div key={name} className="month-weekday-header">
-                {name}
-              </div>
-            ))}
+          <div className="month-grid-container">
+            <div className="month-weekday-header">
+              {WEEKDAY_NAMES.map((name) => (
+                <div key={name} className="month-weekday-cell">
+                  {name}
+                </div>
+              ))}
+            </div>
 
-            {(() => {
-              const now = new Date();
-              const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-              const currentHour = String(now.getHours()).padStart(2, '0');
-              const currentMinute = String(now.getMinutes()).padStart(2, '0');
+            <div className="month-days-grid">
+              {(() => {
+                const now = new Date();
+                const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+                const currentHour = String(now.getHours()).padStart(2, '0');
+                const currentMinute = String(now.getMinutes()).padStart(2, '0');
 
-              return monthDays.map((day) => {
-                const dayPosts = postsByDateKey.get(day.key) ?? [];
-                const dayTime = new Date(day.date.getFullYear(), day.date.getMonth(), day.date.getDate()).getTime();
-                const isPastDay = dayTime < todayStart;
+                return monthDays.map((day) => {
+                  const dayPosts = postsByDateKey.get(day.key) ?? [];
+                  const dayTime = new Date(day.date.getFullYear(), day.date.getMonth(), day.date.getDate()).getTime();
+                  const isPastDay = dayTime < todayStart;
 
-                return (
-                  <div
-                    key={day.key}
-                    className={`month-day-cell ${!day.isCurrentMonth ? 'other-month' : ''} ${
-                      day.isToday ? 'is-today' : ''
-                    } ${isPastDay ? 'is-past-day' : ''}`}
-                  >
-                    <div className="day-cell-topbar">
-                      <span className="day-number">{day.date.getDate()}</span>
-                      {!isPastDay ? (
-                        <Link
-                          href={`/posts/new?date=${day.key}&time=${currentHour}:${currentMinute}`}
-                          className="day-add-btn"
-                          title={`Añadir publicación el ${day.key} a las ${currentHour}:${currentMinute}`}
-                        >
-                          +
-                        </Link>
-                      ) : (
-                        <span className="day-past-label" title="Día pasado (no se puede programar)">
-                          ✕
-                        </span>
-                      )}
+                  return (
+                    <div
+                      key={day.key}
+                      className={`month-day-cell ${!day.isCurrentMonth ? 'other-month' : ''} ${
+                        day.isToday ? 'is-today' : ''
+                      } ${isPastDay ? 'is-past-day' : ''}`}
+                    >
+                      <div className="day-cell-topbar">
+                        <span className="day-number">{day.date.getDate()}</span>
+                        {!isPastDay ? (
+                          <Link
+                            href={`/posts/new?date=${day.key}&time=${currentHour}:${currentMinute}`}
+                            className="day-add-btn"
+                            title={`Añadir publicación el ${day.key} a las ${currentHour}:${currentMinute}`}
+                          >
+                            +
+                          </Link>
+                        ) : (
+                          <span className="day-past-label" title="Día pasado (no se puede programar)">
+                            ✕
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="day-posts-list">
+                        {dayPosts.map((post) => (
+                          <PostCardItem key={post.id} post={post} isHighlighted={post.id === highlightedPostId} />
+                        ))}
+                      </div>
                     </div>
-
-                    <div className="day-posts-list">
-                      {dayPosts.map((post) => (
-                        <PostCardItem key={post.id} post={post} isHighlighted={post.id === highlightedPostId} />
-                      ))}
-                    </div>
-                  </div>
-                );
-              });
-            })()}
+                  );
+                });
+              })()}
+            </div>
           </div>
         )}
 

@@ -151,7 +151,7 @@ export class PostsService {
       where: {
         workspaceId,
         facebookPageId: value.pageId,
-        status: value.status,
+        status: value.status ?? { not: 'CANCELLED' },
         scheduledFor: {
           gte: value.from ? new Date(value.from) : undefined,
           lte: value.to ? new Date(value.to) : undefined,
@@ -319,7 +319,7 @@ export class PostsService {
   async cancel(userId: string, workspaceId: string, id: string, cancelAllPages = false) {
     const post = await this.get(workspaceId, id);
     if (!['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISH_FAILED', 'COMMENT_FAILED'].includes(post.status))
-      throw new ConflictException();
+      throw new ConflictException('Esta publicación no se puede cancelar');
 
     const postsToCancel =
       cancelAllPages && post.mediaAssetId
@@ -332,20 +332,35 @@ export class PostsService {
           })
         : [post];
 
+    const postIdsToCancel = postsToCancel.map((p) => p.id);
+
+    // 1. Cancel scheduling jobs
     for (const p of postsToCancel) {
       await this.scheduling.cancel(p.id, p.revision);
-      await this.prisma.scheduledPost.update({
-        where: { id: p.id },
-        data: { status: 'CANCELLED', cancelledAt: new Date(), revision: { increment: 1 } },
-      });
       await this.audit(userId, workspaceId, 'post.cancelled', p.id);
     }
 
+    // 2. Clean up media from R2 (video and thumbnail)
     if (post.mediaAssetId) {
-      await this.cleanupCancelledMediaAsset(post.mediaAssetId);
+      await this.cleanupCancelledMediaAsset(post.mediaAssetId, postIdsToCancel);
     }
 
-    return { ok: true, cancelledCount: postsToCancel.length };
+    // 3. Delete the post record(s) from database so they do not remain in the calendar or system
+    await this.prisma.scheduledPost.deleteMany({
+      where: { id: { in: postIdsToCancel } },
+    });
+
+    // 4. If no more posts reference the mediaAsset, remove the mediaAsset record as well
+    if (post.mediaAssetId) {
+      const remaining = await this.prisma.scheduledPost.count({
+        where: { mediaAssetId: post.mediaAssetId },
+      });
+      if (remaining === 0) {
+        await this.prisma.mediaAsset.delete({ where: { id: post.mediaAssetId } }).catch(() => {});
+      }
+    }
+
+    return { ok: true, cancelledCount: postsToCancel.length, deleted: true };
   }
 
   reschedule(userId: string, workspaceId: string, id: string, value: string) {
@@ -378,7 +393,7 @@ export class PostsService {
     await this.audit(userId, workspaceId, 'post.retry_comment', id);
     return updated;
   }
-  async cleanupCancelledMediaAsset(mediaAssetId: string) {
+  async cleanupCancelledMediaAsset(mediaAssetId: string, cancellingPostIds: string[] = []) {
     try {
       const media = await this.prisma.mediaAsset.findUnique({
         where: { id: mediaAssetId },
@@ -387,20 +402,22 @@ export class PostsService {
 
       if (!media) return;
 
-      // Check if ANY post using this media is still active or published
-      const hasActiveOrPublished = media.posts.some((p) =>
-        [
-          'DRAFT',
-          'SCHEDULED',
-          'QUEUED',
-          'PUBLISHING',
-          'PROCESSING_MEDIA',
-          'PUBLISHED',
-          'COMPLETED',
-          'COMMENT_PENDING',
-          'PUBLISH_FAILED',
-          'COMMENT_FAILED',
-        ].includes(p.status),
+      // Check if ANY other post using this media (excluding the ones being cancelled right now) is active or published
+      const hasActiveOrPublished = media.posts.some(
+        (p) =>
+          !cancellingPostIds.includes(p.id) &&
+          [
+            'DRAFT',
+            'SCHEDULED',
+            'QUEUED',
+            'PUBLISHING',
+            'PROCESSING_MEDIA',
+            'PUBLISHED',
+            'COMPLETED',
+            'COMMENT_PENDING',
+            'PUBLISH_FAILED',
+            'COMMENT_FAILED',
+          ].includes(p.status),
       );
 
       // If all posts referencing this mediaAsset are CANCELLED (or deleted):

@@ -197,7 +197,18 @@ export default function Composer() {
         }),
       });
       await uploadDirect(presign.upload.url, file, presign.upload.headers, setProgress);
-      await api(`/media/${presign.media.id}/complete`, { method: 'POST' });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await api(`/media/${presign.media.id}/complete`, { method: 'POST' });
+          break;
+        } catch (err) {
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 600));
+          } else {
+            throw err;
+          }
+        }
+      }
 
       const publishNow = publishAction === 'now';
       if (!publishNow) {
@@ -334,9 +345,9 @@ export default function Composer() {
             <div style={{ marginTop: 8, marginBottom: 8, fontSize: 13, color: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>
               <span>Tamaño original: {(file.size / (1024 * 1024)).toFixed(1)} MB</span>
               {file.type.startsWith('video/') && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2, background: '#eff6ff', color: '#1d4ed8', padding: '7px 10px', borderRadius: 8, border: '1px solid #bfdbfe', fontWeight: 650, marginTop: 2, fontSize: 12 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2, background: 'linear-gradient(135deg, #eef2ff 0%, #eff6ff 100%)', color: '#3730a3', padding: '10px 14px', borderRadius: 10, border: '1px solid #c7d2fe', fontWeight: 650, marginTop: 2, fontSize: 12 }}>
                   <span>⚡ Optimización automática activa</span>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: '#2563eb' }}>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: '#4f46e5' }}>
                     Compresión inteligente a MP4 (H.264 / CRF 23) para ahorrar espacio en R2 y publicar al instante en Facebook.
                   </span>
                 </div>
@@ -358,7 +369,7 @@ export default function Composer() {
                     ? (file?.type.startsWith('video/') ? 'Subiendo video a R2…' : 'Subiendo imagen…')
                     : 'Procesando archivo…'}
                 </span>
-                <span style={{ color: '#2563eb', fontWeight: 700 }}>{progress}%</span>
+                <span style={{ color: '#4f46e5', fontWeight: 700 }}>{progress}%</span>
               </div>
               <div style={{ width: '100%', height: 8, background: '#e2e8f0', borderRadius: 99, overflow: 'hidden' }}>
                 <div
@@ -474,7 +485,7 @@ export default function Composer() {
                     }}
                   />
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 11, color: '#2563eb' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 11, color: '#4f46e5' }}>
                   <span>
                     {file ? ((file.size * (progress / 100)) / (1024 * 1024)).toFixed(1) : 0} MB de {file ? (file.size / (1024 * 1024)).toFixed(1) : 0} MB
                   </span>

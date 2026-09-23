@@ -31,6 +31,10 @@ export default function Detail() {
         method: 'POST',
         body: body ? JSON.stringify(body) : undefined,
       });
+      if (name === 'cancel') {
+        window.location.href = '/calendar';
+        return;
+      }
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al ejecutar la acción');
@@ -182,41 +186,32 @@ export default function Detail() {
             {post.previewUrl && (
               <div
                 style={{
-                  marginTop: 16,
-                  marginBottom: 16,
-                  borderRadius: 10,
-                  overflow: 'hidden',
-                  maxHeight: 340,
-                  backgroundColor: '#000',
+                  marginTop: 18,
+                  marginBottom: 20,
                   display: 'flex',
                   justifyContent: 'center',
-                  position: 'relative',
+                  alignItems: 'center',
+                  background: 'rgba(15, 23, 42, 0.03)',
+                  borderRadius: 14,
                   border: '1px solid var(--border)',
+                  padding: '12px',
+                  overflow: 'hidden',
                 }}
               >
                 <img
                   src={post.previewUrl}
-                  alt="Miniatura"
-                  style={{ maxHeight: 340, maxWidth: '100%', objectFit: 'contain' }}
+                  alt="Vista previa"
+                  style={{
+                    display: 'block',
+                    maxHeight: '580px',
+                    maxWidth: '100%',
+                    width: 'auto',
+                    height: 'auto',
+                    borderRadius: 10,
+                    objectFit: 'contain',
+                    boxShadow: '0 8px 30px rgba(0, 0, 0, 0.12)',
+                  }}
                 />
-                {post.mediaAsset?.type === 'VIDEO' && (
-                  <span
-                    style={{
-                      position: 'absolute',
-                      bottom: 10,
-                      right: 10,
-                      backgroundColor: 'rgba(0,0,0,0.75)',
-                      color: '#fff',
-                      padding: '4px 10px',
-                      borderRadius: 6,
-                      fontSize: '0.78rem',
-                      fontWeight: 600,
-                      backdropFilter: 'blur(4px)',
-                    }}
-                  >
-                    🎬 Miniatura WebP (50% video)
-                  </span>
-                )}
               </div>
             )}
 
@@ -224,7 +219,7 @@ export default function Detail() {
             <p style={{ whiteSpace: 'pre-wrap' }}>{post.message || 'Sin texto principal'}</p>
 
             {post.firstComment && (
-              <div style={{ borderLeft: '3px solid var(--green)', paddingLeft: 14, marginTop: 16 }}>
+              <div style={{ borderLeft: '3px solid var(--primary)', paddingLeft: 14, marginTop: 16 }}>
                 <b>Primer comentario como Page</b>
                 <p>{post.firstComment}</p>
               </div>
@@ -254,8 +249,8 @@ export default function Detail() {
                   className="btn danger"
                   onClick={() => {
                     const msg = post.relatedPosts?.length > 1
-                      ? '¿Estás seguro de cancelar esta publicación programada para todas las Pages? Se eliminarán permanentemente tanto el video como la imagen de Cloudflare R2.'
-                      : '¿Estás seguro de cancelar esta publicación programada? Se borrarán tanto el video como la imagen miniatura de Cloudflare R2.';
+                      ? '¿Estás seguro de cancelar esta publicación programada para todas las Pages? Se eliminarán permanentemente el video y la miniatura de Cloudflare R2, y se borrará el registro de la publicación del calendario.'
+                      : '¿Estás seguro de cancelar esta publicación programada? Se eliminarán permanentemente el video y la miniatura de Cloudflare R2, y se borrará el registro de la publicación del calendario.';
                     if (window.confirm(msg)) {
                       action('cancel', { cancelAll: true });
                     }
@@ -359,34 +354,7 @@ export default function Detail() {
               </div>
             )}
 
-            {/* R2 VIDEO CLEANUP STATUS */}
-            {post.mediaAsset?.type === 'VIDEO' && (
-              <div
-                style={{
-                  marginTop: 20,
-                  padding: 12,
-                  borderRadius: 8,
-                  fontSize: '0.85rem',
-                  background: post.isVideoCleanedUp ? '#f0fdf4' : '#eff6ff',
-                  border: `1px solid ${post.isVideoCleanedUp ? '#bbf7d0' : '#bfdbfe'}`,
-                }}
-              >
-                <div
-                  style={{
-                    fontWeight: 650,
-                    color: post.isVideoCleanedUp ? '#166534' : '#1e40af',
-                    marginBottom: 4,
-                  }}
-                >
-                  {post.isVideoCleanedUp ? '💾 Video liberado de R2' : '⏳ Video almacenado en R2'}
-                </div>
-                <p style={{ margin: 0, color: post.isVideoCleanedUp ? '#15803d' : '#1d4ed8', lineHeight: 1.4 }}>
-                  {post.isVideoCleanedUp
-                    ? 'El video se publicó en todas las Pages asignadas y el archivo original fue eliminado de Cloudflare R2 para optimizar espacio. La miniatura WebP se conserva para vistas previas.'
-                    : 'El video permanecerá en R2 hasta que se complete la publicación en todas las Pages (o se ignoren los errores pendientes).'}
-                </p>
-              </div>
-            )}
+
           </aside>
         </div>
       )}

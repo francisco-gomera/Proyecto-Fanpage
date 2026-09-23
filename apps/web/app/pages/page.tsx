@@ -232,7 +232,7 @@ export default function Pages() {
                   fontWeight: 600,
                   padding: '8px 12px',
                   borderRadius: 8,
-                  background: '#f4f7f4',
+                  background: '#f8fafc',
                   border: '1px solid var(--line)',
                   userSelect: 'none',
                 }}
@@ -242,7 +242,7 @@ export default function Pages() {
                   style={{
                     width: 17,
                     height: 17,
-                    accentColor: 'var(--green)',
+                    accentColor: 'var(--primary)',
                     cursor: 'pointer',
                   }}
                   checked={allAvailableSelected}
@@ -281,9 +281,9 @@ export default function Pages() {
                 className="card"
                 key={page.id}
                 style={{
-                  border: isChecked ? '1.5px solid var(--green)' : '1px solid var(--line)',
+                  border: isChecked ? '1.5px solid var(--primary)' : '1px solid var(--line)',
                   transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
-                  boxShadow: isChecked ? '0 4px 12px rgba(31, 107, 79, 0.12)' : undefined,
+                  boxShadow: isChecked ? '0 4px 12px rgba(79, 70, 229, 0.15)' : undefined,
                 }}
               >
                 <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -321,8 +321,8 @@ export default function Pages() {
                       marginTop: 10,
                       padding: '9px 12px',
                       borderRadius: 8,
-                      background: isChecked ? 'var(--mint)' : '#f4f7f4',
-                      border: `1px solid ${isChecked ? 'var(--green)' : 'var(--line)'}`,
+                      background: isChecked ? 'var(--primary-light)' : '#f8fafc',
+                      border: `1px solid ${isChecked ? 'var(--primary)' : 'var(--line)'}`,
                       cursor: 'pointer',
                       userSelect: 'none',
                     }}
@@ -332,7 +332,7 @@ export default function Pages() {
                       style={{
                         width: 18,
                         height: 18,
-                        accentColor: 'var(--green)',
+                        accentColor: 'var(--primary)',
                         cursor: 'pointer',
                       }}
                       checked={isChecked}
@@ -342,7 +342,7 @@ export default function Pages() {
                       style={{
                         fontWeight: 650,
                         fontSize: 14,
-                        color: isChecked ? 'var(--green)' : 'var(--ink)',
+                        color: isChecked ? 'var(--primary)' : 'var(--ink)',
                       }}
                     >
                       {isChecked ? 'Seleccionada para activar' : 'Seleccionar'}
