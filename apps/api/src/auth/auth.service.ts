@@ -1,3 +1,4 @@
+import { logger } from '@fanpage/logger';
 import { BadRequestException, Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Prisma, type MetaAuthIntent } from '@fanpage/database';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -143,7 +144,7 @@ export class AuthService {
         account.connectionId,
       );
     } catch (syncError) {
-      console.error('[Auth Callback] Page sync failed during login callback:', syncError);
+      logger.error('Page sync failed during login callback', syncError, { context: 'AuthService' });
     }
 
     const sessionToken = randomBytes(32).toString('base64url');

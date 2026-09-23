@@ -25,6 +25,19 @@ export class TokenVault {
       keyVersion,
     };
   }
+  getActiveVersion(): number {
+    return Number(process.env.TOKEN_ENCRYPTION_ACTIVE_VERSION ?? '1');
+  }
+  needsRotation(value: EncryptedToken): boolean {
+    return value.keyVersion !== this.getActiveVersion();
+  }
+  rotate(value: EncryptedToken): EncryptedToken {
+    if (!this.needsRotation(value)) {
+      return value;
+    }
+    const plaintext = this.decrypt(value);
+    return this.encrypt(plaintext);
+  }
   decrypt(value: EncryptedToken) {
     const decipher = createDecipheriv(
       'aes-256-gcm',

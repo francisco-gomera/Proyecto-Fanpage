@@ -18,7 +18,8 @@
     "@fanpage/database": "workspace:*",
     "@fanpage/security": "workspace:*",
     "bullmq": "^5.58.5",
-    "ioredis": "^5.7.0"
+    "ioredis": "^5.7.0",
+    "@fanpage/logger": "workspace:*"
   },
   "devDependencies": {
     "tsx": "^4.20.5"

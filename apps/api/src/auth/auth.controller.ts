@@ -1,3 +1,5 @@
+import { logger } from '@fanpage/logger';
+import { DataDeletionService } from './data-deletion.service';
 import {
   BadRequestException,
   Body,
@@ -5,7 +7,6 @@ import {
   Get,
   HttpException,
   Inject,
-  NotFoundException,
   Param,
   Post,
   Query,
@@ -15,7 +16,6 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { startMetaAuthSchema } from '@fanpage/contracts';
 import { AuthService } from './auth.service';
 import { AuthGuard, type AuthRequest } from '../common/auth.guard';
@@ -27,6 +27,7 @@ export class AuthController {
     @Inject(AuthService) private readonly auth: AuthService,
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(OBJECT_STORAGE) private readonly storage: ObjectStoragePort,
+    @Inject(DataDeletionService) private readonly dataDeletionService: DataDeletionService,
   ) {}
   @Post('auth/meta/start')
   async start(@Body() body: unknown, @Res({ passthrough: true }) response: Response) {
@@ -70,7 +71,7 @@ export class AuthController {
       });
       response.redirect(`${process.env.WEB_URL}${result.nextPath}`);
     } catch (error) {
-      console.error('[Meta OAuth Callback Error]:', error);
+      logger.error('Meta OAuth callback error', error, { context: 'AuthController' });
       response.clearCookie('oauth_state', { path: '/v1/auth/meta/callback' });
       const failure = this.oauthFailure(error);
       const query = new URLSearchParams({ error: failure.code });
@@ -102,63 +103,13 @@ export class AuthController {
   }
   @Post('auth/meta/data-deletion')
   async dataDeletion(@Body('signed_request') signedRequest: string) {
-    const [encodedSignature, encodedPayload] = (signedRequest ?? '').split('.');
-    if (!encodedSignature || !encodedPayload)
-      throw new UnauthorizedException('Invalid signed request');
-    const expected = createHmac('sha256', process.env.META_APP_SECRET!)
-      .update(encodedPayload)
-      .digest();
-    const actual = Buffer.from(encodedSignature, 'base64url');
-    if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
-      throw new UnauthorizedException('Invalid signed request');
-    const payload = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as {
-      user_id?: string;
-      algorithm?: string;
-    };
-    if (payload.algorithm?.toUpperCase() !== 'HMAC-SHA256' || !payload.user_id)
-      throw new UnauthorizedException('Invalid signed request');
-    const connection = await this.prisma.metaConnection.findFirst({
-      where: { metaUserId: payload.user_id },
-      include: { user: { include: { memberships: true } } },
-    });
-    const confirmationCode = randomBytes(18).toString('base64url');
-    if (connection) {
-      const workspaceIds = connection.user.memberships.map((item) => item.workspaceId);
-      const media = await this.prisma.mediaAsset.findMany({
-        where: { workspaceId: { in: workspaceIds } },
-        select: { storageKey: true },
-      });
-      await Promise.allSettled(media.map((item) => this.storage.delete(item.storageKey)));
-      await this.prisma.$transaction(async (tx) => {
-        await tx.scheduledPost.deleteMany({ where: { workspaceId: { in: workspaceIds } } });
-        await tx.facebookPage.deleteMany({ where: { workspaceId: { in: workspaceIds } } });
-        await tx.mediaAsset.deleteMany({ where: { workspaceId: { in: workspaceIds } } });
-        await tx.auditEvent.deleteMany({ where: { workspaceId: { in: workspaceIds } } });
-        await tx.workspaceMember.deleteMany({ where: { workspaceId: { in: workspaceIds } } });
-        await tx.workspace.deleteMany({ where: { id: { in: workspaceIds } } });
-        await tx.user.delete({ where: { id: connection.userId } });
-      });
-    }
-    await this.prisma.dataDeletionRequest.create({
-      data: {
-        confirmationCode,
-        metaUserIdHash: createHash('sha256').update(payload.user_id).digest('hex'),
-        completedAt: new Date(),
-      },
-    });
-    return {
-      url: `${process.env.WEB_URL}/data-deletion/${confirmationCode}`,
-      confirmation_code: confirmationCode,
-    };
+    const { userId } = this.dataDeletionService.verifySignedRequest(signedRequest);
+    return this.dataDeletionService.processDeletion(userId);
   }
+
   @Get('data-deletion/status/:code')
   async deletionStatus(@Param('code') code: string) {
-    const request = await this.prisma.dataDeletionRequest.findUnique({
-      where: { confirmationCode: code },
-      select: { status: true, requestedAt: true, completedAt: true },
-    });
-    if (!request) throw new NotFoundException();
-    return request;
+    return this.dataDeletionService.getStatus(code);
   }
 
   private setOAuthCookie(response: Response, state: string) {

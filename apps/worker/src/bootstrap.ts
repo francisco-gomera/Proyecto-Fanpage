@@ -1,3 +1,4 @@
+import { StructuredLogger, runWithTraceContext } from '@fanpage/logger';
 import { OutboxRelay } from './outbox-relay';
 import { Agent, setGlobalDispatcher } from 'undici';
 setGlobalDispatcher(
@@ -21,6 +22,7 @@ import { WorkerStorage } from './storage';
 
 async function bootstrap() {
   parseServerEnv(process.env);
+  const workerLogger = new StructuredLogger({ context: 'Worker' });
   const db = new PrismaClient();
   const connection = new IORedis(process.env.REDIS_URL!, { maxRetriesPerRequest: null });
   const queue = new Queue<PublishMediaJobV1>('facebook-publishing', { connection });
@@ -32,7 +34,20 @@ async function bootstrap() {
   const mediaWorker = new Worker<ProcessMediaJobV1>(
     'media-processing',
     async (job) => {
-      await mediaProcessor.process(job);
+      return runWithTraceContext(
+        { jobId: job.id, jobName: job.name, mediaAssetId: job.data.mediaAssetId },
+        async () => {
+          workerLogger.info(`Starting media processing job ${job.name}`, {
+            jobId: job.id,
+            mediaAssetId: job.data.mediaAssetId,
+          });
+          await mediaProcessor.process(job);
+          workerLogger.info(`Completed media processing job ${job.name}`, {
+            jobId: job.id,
+            mediaAssetId: job.data.mediaAssetId,
+          });
+        },
+      );
     },
     { connection, concurrency: 3 },
   );
@@ -40,10 +55,31 @@ async function bootstrap() {
   const worker = new Worker<PublishMediaJobV1>(
     'facebook-publishing',
     async (job) => {
-      if (job.name === 'publish-media') return processors.publish(job);
-      if (job.name === 'check-media-processing') return processors.checkVideo(job);
-      if (job.name === 'publish-first-comment') return processors.comment(job);
-      throw new Error(`Unknown job ${job.name}`);
+      return runWithTraceContext(
+        {
+          jobId: job.id,
+          jobName: job.name,
+          postId: job.data.postId,
+          revision: job.data.revision,
+        },
+        async () => {
+          workerLogger.info(`Starting publishing job ${job.name}`, {
+            jobId: job.id,
+            postId: job.data.postId,
+            revision: job.data.revision,
+          });
+          let result;
+          if (job.name === 'publish-media') result = await processors.publish(job);
+          else if (job.name === 'check-media-processing') result = await processors.checkVideo(job);
+          else if (job.name === 'publish-first-comment') result = await processors.comment(job);
+          else throw new Error(`Unknown job ${job.name}`);
+          workerLogger.info(`Completed publishing job ${job.name}`, {
+            jobId: job.id,
+            postId: job.data.postId,
+          });
+          return result;
+        },
+      );
     },
     { connection, concurrency: 15 },
   );
@@ -211,19 +247,21 @@ async function bootstrap() {
     { every: 60000 },
     { name: 'reconcile-scheduled-posts', data: { version: 1 } },
   );
-  worker.on('failed', (job, error) =>
-    console.error(
-      JSON.stringify({
-        level: 'error',
-        event: 'job_failed',
-        jobId: job?.id,
-        jobName: job?.name,
-        error: error.message,
-      }),
-    ),
-  );
-  console.log(JSON.stringify({ level: 'info', event: 'worker_ready' }));
+  worker.on('failed', (job, error) => {
+    workerLogger.error(`Publishing job failed: ${job?.name}`, error, {
+      jobId: job?.id,
+      jobName: job?.name,
+    });
+  });
+  mediaWorker.on('failed', (job, error) => {
+    workerLogger.error(`Media processing job failed: ${job?.name}`, error, {
+      jobId: job?.id,
+      jobName: job?.name,
+    });
+  });
+  workerLogger.info('Worker processes initialized and ready');
   async function shutdown() {
+    workerLogger.info('Shutdown signal received, draining workers and closing connections...');
     await outboxRelay.stop();
     await mediaQueue.close();
     await mediaWorker.close();

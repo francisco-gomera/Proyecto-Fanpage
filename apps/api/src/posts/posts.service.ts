@@ -1,3 +1,4 @@
+import { logger } from '@fanpage/logger';
 import { OutboxService } from '../outbox/outbox.service';
 import {
   BadRequestException,
@@ -18,6 +19,8 @@ import {
 import { PrismaService } from '../common/prisma.service';
 import { SchedulingService } from '../scheduling/scheduling.service';
 import { OBJECT_STORAGE, type ObjectStoragePort } from '../storage/object-storage.port';
+
+const log = logger.child({ context: 'PostsService' });
 
 @Injectable()
 export class PostsService {
@@ -715,9 +718,9 @@ export class PostsService {
 
       // If all posts referencing this mediaAsset are CANCELLED (or deleted):
       if (!hasActiveOrPublished) {
-        console.log(
-          `[Media Cleanup - Cancelled] All posts for media ${media.id} are cancelled. Deleting video AND image thumbnail from R2...`,
-        );
+        log.info('All posts for media are cancelled. Deleting video AND image thumbnail from R2', {
+          mediaAssetId: media.id,
+        });
 
         // 1. Delete main file (video or image) from R2
         if (await this.storage.exists(media.storageKey)) {
@@ -731,7 +734,10 @@ export class PostsService {
         const thumbKey = `${media.storageKey}_thumb.webp`;
         if (await this.storage.exists(thumbKey)) {
           await this.storage.delete(thumbKey);
-          console.log(`[Media Cleanup - Cancelled] Deleted WebP thumbnail from R2: ${thumbKey}`);
+          log.info('Deleted WebP thumbnail from R2', {
+            mediaAssetId: media.id,
+            thumbnailKey: thumbKey,
+          });
         }
 
         // 3. Update mediaAsset status to DELETED
@@ -739,7 +745,7 @@ export class PostsService {
           where: { id: media.id },
           data: { status: 'DELETED' },
         });
-        console.log(`[Media Cleanup - Cancelled] Updated mediaAsset ${media.id} status to DELETED`);
+        log.info('Updated mediaAsset status to DELETED', { mediaAssetId: media.id });
       } else {
         // If there are still completed posts, run the standard cleanup check
         await this.checkAndCleanupMediaAsset(mediaAssetId);
@@ -781,7 +787,7 @@ export class PostsService {
         }
       }
     } catch (err) {
-      console.error('[Media Cleanup API] Error checking/cleaning media asset:', err);
+      log.error('Error checking/cleaning media asset in API', err, { mediaAssetId });
     }
   }
 

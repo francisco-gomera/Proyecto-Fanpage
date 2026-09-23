@@ -1,3 +1,4 @@
+import { logger } from '@fanpage/logger';
 import type { PrismaClient } from '@fanpage/database';
 import { Queue } from 'bullmq';
 import type IORedis from 'ioredis';
@@ -10,6 +11,8 @@ import {
   type PostCancelPayload,
   type MediaProcessPayload,
 } from '@fanpage/contracts';
+
+const log = logger.child({ context: 'OutboxRelay' });
 
 export class OutboxRelay {
   private isRunning = false;
@@ -33,7 +36,7 @@ export class OutboxRelay {
         void this.processBatch();
       });
     } catch (err: any) {
-      console.warn('[OutboxRelay] Redis subscription failed, relying on poll loop:', err.message);
+      log.warn('Redis subscription failed, relying on poll loop', { error: err.message });
     }
 
     const loop = async () => {
@@ -41,14 +44,14 @@ export class OutboxRelay {
       try {
         await this.processBatch();
       } catch (err: any) {
-        console.error('[OutboxRelay] Error in poll loop:', err.message);
+        log.error('Error in poll loop', err);
       }
       if (this.isRunning) {
         this.timer = setTimeout(loop, 1000);
       }
     };
     void loop();
-    console.log(JSON.stringify({ level: 'info', event: 'outbox_relay_started' }));
+    log.info('Outbox relay started');
   }
 
   async stop() {
@@ -229,7 +232,7 @@ export class OutboxRelay {
       }
 
       default:
-        console.warn(`[OutboxRelay] Unknown event type: ${event.eventType}`);
+        log.warn(`Unknown event type: ${event.eventType}`, { eventId: event.id });
     }
   }
 }

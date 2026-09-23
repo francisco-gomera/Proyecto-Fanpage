@@ -1,3 +1,4 @@
+import { logger } from '@fanpage/logger';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +7,8 @@ import type { Job } from 'bullmq';
 import type { ProcessMediaJobV1 } from '@fanpage/contracts';
 import { WorkerStorage } from './storage';
 import { extractWebpThumbnail, optimizeVideo, validateAndExtractMetadata } from './video-optimizer';
+
+const log = logger.child({ context: 'MediaProcessor' });
 
 export class MediaProcessor {
   constructor(
@@ -88,7 +91,7 @@ export class MediaProcessor {
     const thumbKey = `workspaces/${workspaceId}/media/${id}/processed/thumb.webp`;
 
     try {
-      console.log(`[Media Worker] Downloading raw video ${id} (${rawKey}) from R2...`);
+      log.info(`Downloading raw video from R2`, { mediaAssetId: id, rawKey });
       await this.storage.downloadToFile(rawKey, inputPath);
 
       // 1. Inspect and validate via ffprobe
@@ -101,12 +104,12 @@ export class MediaProcessor {
       const targetSec = durationSec > 1 ? durationSec * 0.5 : Math.max(0.1, durationSec * 0.5);
 
       // 2. Extract WebP thumbnail
-      console.log(`[Media Worker] Generating WebP thumbnail for ${id}...`);
+      log.info(`Generating WebP thumbnail`, { mediaAssetId: id });
       await this.optimizer.extractWebpThumbnail(inputPath, thumbPath, targetSec);
       await this.storage.uploadFromFile(thumbKey, thumbPath, 'image/webp');
 
       // 3. Transcode and optimize video to MP4 (H.264 / AAC / faststart)
-      console.log(`[Media Worker] Transcoding and optimizing video for production: ${id}...`);
+      log.info(`Transcoding and optimizing video for production`, { mediaAssetId: id });
       await this.optimizer.optimizeVideo(inputPath, outputPath);
 
       const stats = await fs.promises.stat(outputPath);
@@ -131,9 +134,9 @@ export class MediaProcessor {
         },
       });
 
-      console.log(`[Media Worker] Video ${id} successfully processed and marked VALIDATED.`);
+      log.info(`Video successfully processed and marked VALIDATED`, { mediaAssetId: id });
     } catch (err: any) {
-      console.error(`[Media Worker Error] Failed processing media ${id}:`, err);
+      log.error(`Failed processing media`, err, { mediaAssetId: id });
       await this.db.mediaAsset.update({
         where: { id },
         data: {

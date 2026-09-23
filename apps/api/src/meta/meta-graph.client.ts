@@ -1,3 +1,4 @@
+import { logger } from '@fanpage/logger';
 import { Injectable } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
 import type { MetaApiError } from '@fanpage/contracts';
@@ -72,13 +73,13 @@ export class MetaGraphClient {
       body = (await response.json()) as any;
     } catch (netErr: any) {
       const errLog = `[exchangeCode Network Error] ${new Date().toISOString()}: ${netErr?.message} ${netErr?.stack}\n`;
-      console.error(errLog);
+      logger.error(errLog, undefined, { context: 'MetaGraphClient' });
       throw netErr;
     }
 
     if (!response.ok || !body.access_token) {
       const errLog = `[exchangeCode Response Error] ${new Date().toISOString()}: status=${response.status}, body=${JSON.stringify(body)}\n`;
-      console.error(errLog);
+      logger.error(errLog, undefined, { context: 'MetaGraphClient' });
       throw new Error(
         `Meta token exchange failed (${response.status}): ${body?.error?.message || JSON.stringify(body)}`,
       );

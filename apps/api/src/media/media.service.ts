@@ -1,3 +1,4 @@
+import { logger } from '@fanpage/logger';
 import { OutboxService } from '../outbox/outbox.service';
 import {
   BadRequestException,
@@ -95,7 +96,11 @@ export class MediaService implements OnModuleDestroy {
     try {
       head = await this.storage.head(checkKey);
     } catch (err: any) {
-      console.error(`[Media Complete Error] Head check failed for ${id} (${checkKey}):`, err);
+      logger.error('Head check failed for media', err, {
+        context: 'MediaService',
+        mediaAssetId: id,
+        checkKey,
+      });
       throw new BadRequestException(
         'El archivo subido aún no está disponible en almacenamiento. Inténtalo de nuevo.',
       );

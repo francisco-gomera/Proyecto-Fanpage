@@ -1,3 +1,4 @@
+import { logger } from '@fanpage/logger';
 import { PrismaClient, type AttemptStep } from '@fanpage/database';
 import { Queue, type Job } from 'bullmq';
 import type { PublishMediaJobV1 } from '@fanpage/contracts';
@@ -9,6 +10,8 @@ import {
   type PublishedObject,
 } from './facebook-publisher';
 import { WorkerStorage } from './storage';
+
+const log = logger.child({ context: 'Processors' });
 
 export class Processors {
   constructor(
@@ -505,9 +508,9 @@ export class Processors {
 
       // Only delete if NO posts are pending and NO posts are in error
       if (!hasPending && !hasFailed) {
-        console.log(
-          `[Media Cleanup Worker] All pages completed/resolved for video ${media.id}. Deleting raw video from R2...`,
-        );
+        log.info('All pages completed/resolved for video. Deleting raw video from R2', {
+          mediaAssetId: media.id,
+        });
         if (media.rawStorageKey) await this.storage.delete(media.rawStorageKey).catch(() => {});
         if (media.processedStorageKey && media.processedStorageKey !== media.rawStorageKey) {
           await this.storage.delete(media.processedStorageKey).catch(() => {});
@@ -519,12 +522,12 @@ export class Processors {
         ) {
           await this.storage.delete(media.storageKey).catch(() => {});
         }
-        console.log(
-          `[Media Cleanup Worker] Deleted video assets for ${media.id} from R2. Preserved WebP thumbnail.`,
-        );
+        log.info('Deleted video assets from R2. Preserved WebP thumbnail', {
+          mediaAssetId: media.id,
+        });
       }
     } catch (err) {
-      console.error('[Media Cleanup Worker] Error checking/cleaning media asset:', err);
+      log.error('Error checking/cleaning media asset', err, { mediaAssetId });
     }
   }
 }

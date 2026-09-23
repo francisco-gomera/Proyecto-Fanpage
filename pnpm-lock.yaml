@@ -49,6 +49,9 @@ importers:
       '@fanpage/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@fanpage/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
       '@fanpage/security':
         specifier: workspace:*
         version: link:../../packages/security
@@ -147,6 +150,9 @@ importers:
       '@fanpage/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@fanpage/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
       '@fanpage/security':
         specifier: workspace:*
         version: link:../../packages/security
@@ -182,6 +188,8 @@ importers:
       prisma:
         specifier: ^6.16.2
         version: 6.19.3(typescript@5.9.3)
+
+  packages/logger: {}
 
   packages/security: {}
 

@@ -14,39 +14,112 @@ import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { parseServerEnv } from '@fanpage/config';
+import { StructuredLogger, createHttpLoggingMiddleware } from '@fanpage/logger';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
   const env = parseServerEnv(process.env);
-  const app = await NestFactory.create(AppModule, { logger: ['error', 'warn', 'log'] });
+  const logger = new StructuredLogger({ context: 'API' });
+  const app = await NestFactory.create(AppModule, { logger });
+
+  // 1. Trusted proxy configuration for reverse proxies (Nginx, Traefik, Cloudflare, ALB)
+  const expressApp = app.getHttpAdapter().getInstance();
+  expressApp.set('trust proxy', 1);
+
   app.setGlobalPrefix('v1');
-  app.use(helmet());
+
+  // 1.5. Request tracing, correlation ID injection and structured HTTP access logging
+  app.use(createHttpLoggingMiddleware(logger));
+
+  // 2. Strict HTTP security headers (Helmet / CSP / HSTS / Frameguard)
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", "'unsafe-inline'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:', 'https:', 'blob:'],
+          mediaSrc: ["'self'", 'https:', 'blob:'],
+          connectSrc: ["'self'", env.WEB_URL, 'https://graph.facebook.com'],
+          frameAncestors: ["'none'"],
+        },
+      },
+      hsts: {
+        maxAge: 31536000,
+        includeSubDomains: true,
+        preload: true,
+      },
+      frameguard: { action: 'deny' },
+      noSniff: true,
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    }),
+  );
+
   app.use(cookieParser());
+
+  // 3. Strict CSRF & Origin Validation Middleware
   app.use(
     (
       request: { method: string; headers: Record<string, string | undefined>; path: string },
       response: { status: (code: number) => { json: (body: unknown) => void } },
       next: () => void,
     ) => {
-      if (
-        !['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
-        request.path !== '/v1/auth/meta/data-deletion'
-      ) {
-        const origin = request.headers.origin;
-        if (origin && origin !== env.WEB_URL)
-          return response.status(403).json({ message: 'Origin not allowed' });
+      // Safe idempotent HTTP methods do not mutate state
+      if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+        return next();
       }
-      next();
+
+      // Allow Meta webhook callbacks (e.g. data deletion request signed by Meta)
+      if (request.path === '/v1/auth/meta/data-deletion') {
+        return next();
+      }
+
+      const origin = request.headers.origin;
+      const referer = request.headers.referer;
+
+      if (origin) {
+        if (origin !== env.WEB_URL) {
+          return response.status(403).json({ message: 'CSRF violation: origin forbidden' });
+        }
+        return next();
+      }
+
+      if (referer) {
+        try {
+          const refererOrigin = new URL(referer).origin;
+          if (refererOrigin !== env.WEB_URL) {
+            return response.status(403).json({ message: 'CSRF violation: referer forbidden' });
+          }
+          return next();
+        } catch {
+          return response.status(403).json({ message: 'CSRF violation: invalid referer' });
+        }
+      }
+
+      // If both Origin and Referer are omitted, accept explicit anti-CSRF request header
+      const antiCsrf = request.headers['x-requested-with'] || request.headers['x-csrf-token'];
+      if (antiCsrf) {
+        return next();
+      }
+
+      return response
+        .status(403)
+        .json({ message: 'CSRF violation: missing origin or anti-csrf token' });
     },
   );
+
+  // 4. Strict CORS policy
   app.enableCors({
     origin: env.WEB_URL,
     credentials: true,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
   });
+
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
   );
+
   await app.listen(4000, '0.0.0.0');
 }
 void bootstrap();
