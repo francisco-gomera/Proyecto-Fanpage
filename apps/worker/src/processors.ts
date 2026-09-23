@@ -3,13 +3,17 @@ import { Queue, type Job } from 'bullmq';
 import type { PublishMediaJobV1 } from '@fanpage/contracts';
 import { jobIds } from '@fanpage/contracts';
 import { TokenVault } from '@fanpage/security';
-import { MetaFacebookPublisher, type PublishedObject } from './facebook-publisher';
+import {
+  MetaFacebookPublisher,
+  type FacebookPublisher,
+  type PublishedObject,
+} from './facebook-publisher';
 import { WorkerStorage } from './storage';
 export class Processors {
   constructor(
     private db: PrismaClient,
     private queue: Queue<PublishMediaJobV1>,
-    private publisher = new MetaFacebookPublisher(),
+    private publisher: FacebookPublisher = new MetaFacebookPublisher(),
     private storage = new WorkerStorage(),
     private vault = new TokenVault(),
   ) {}
@@ -37,8 +41,13 @@ export class Processors {
   async publish(job: Job<PublishMediaJobV1>) {
     const post = await this.post(job);
     if (!post) return;
+    if (['CANCELLED', 'COMPLETED', 'COMMENT_PENDING', 'COMMENT_FAILED'].includes(post.status))
+      return;
     if (post.facebookObjectId) {
-      await this.afterPublished(post.id, post.revision, post.firstComment);
+      // A stored video ID does not mean Meta has finished processing the video.
+      if (post.status === 'PUBLISHED' && post.publishedAt) {
+        await this.afterPublished(post.id, post.revision, post.firstComment);
+      }
       return;
     }
     const locked = await this.db.scheduledPost.updateMany({
@@ -90,6 +99,8 @@ export class Processors {
             facebookPostId: result.postId,
             status: result.processingRequired ? 'PROCESSING_MEDIA' : 'PUBLISHED',
             publishedAt: result.processingRequired ? null : new Date(),
+            lastErrorCode: null,
+            lastErrorMessage: null,
           },
         }),
         this.db.publicationAttempt.update({
@@ -140,7 +151,12 @@ export class Processors {
       await this.db.$transaction([
         this.db.scheduledPost.update({
           where: { id: post.id },
-          data: { status: 'PUBLISHED', publishedAt: new Date() },
+          data: {
+            status: 'PUBLISHED',
+            publishedAt: new Date(),
+            lastErrorCode: null,
+            lastErrorMessage: null,
+          },
         }),
         this.db.publicationAttempt.update({
           where: { id: a.id },
@@ -162,7 +178,13 @@ export class Processors {
   }
   async comment(job: Job<PublishMediaJobV1>) {
     const post = await this.post(job);
-    if (!post || !post.facebookObjectId || !post.firstComment?.trim() || post.facebookCommentId)
+    if (
+      !post ||
+      !['COMMENT_PENDING', 'COMMENT_FAILED'].includes(post.status) ||
+      !post.facebookObjectId ||
+      !post.firstComment?.trim() ||
+      post.facebookCommentId
+    )
       return;
     const a = await this.attempt(post.id, 'PUBLISH_FIRST_COMMENT');
     try {
@@ -188,6 +210,8 @@ export class Processors {
             facebookCommentId: c.commentId,
             commentPublishedAt: new Date(),
             facebookPermalink: permalink,
+            lastErrorCode: null,
+            lastErrorMessage: null,
           },
         }),
         this.db.publicationAttempt.update({
@@ -209,7 +233,7 @@ export class Processors {
     if (comment?.trim()) {
       await this.db.scheduledPost.update({
         where: { id: postId },
-        data: { status: 'COMMENT_PENDING' },
+        data: { status: 'COMMENT_PENDING', lastErrorCode: null, lastErrorMessage: null },
       });
       await this.queue.add(
         'publish-first-comment',
@@ -222,10 +246,17 @@ export class Processors {
           removeOnFail: false,
         },
       );
-    } else
-      await this.db.scheduledPost.update({ where: { id: postId }, data: { status: 'COMPLETED' } });
-      const current = await this.db.scheduledPost.findUnique({ where: { id: postId }, select: { mediaAssetId: true } });
-      if (current?.mediaAssetId) await this.checkAndCleanupMediaAsset(current.mediaAssetId);
+    } else {
+      await this.db.scheduledPost.update({
+        where: { id: postId },
+        data: { status: 'COMPLETED', lastErrorCode: null, lastErrorMessage: null },
+      });
+    }
+    const current = await this.db.scheduledPost.findUnique({
+      where: { id: postId },
+      select: { mediaAssetId: true },
+    });
+    if (current?.mediaAssetId) await this.checkAndCleanupMediaAsset(current.mediaAssetId);
   }
   private async failed(
     postId: string,
@@ -276,11 +307,12 @@ export class Processors {
           `[Media Cleanup Worker] All pages completed/resolved for video ${media.id}. Deleting raw video from R2...`,
         );
         await this.storage.delete(media.storageKey);
-        console.log(`[Media Cleanup Worker] Deleted ${media.storageKey} from R2. Preserved WebP thumbnail.`);
+        console.log(
+          `[Media Cleanup Worker] Deleted ${media.storageKey} from R2. Preserved WebP thumbnail.`,
+        );
       }
     } catch (err) {
       console.error('[Media Cleanup Worker] Error checking/cleaning media asset:', err);
     }
   }
-
 }

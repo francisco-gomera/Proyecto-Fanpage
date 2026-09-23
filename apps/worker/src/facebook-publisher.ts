@@ -43,12 +43,7 @@ export class MetaFacebookPublisher implements FacebookPublisher {
     const url = new URL(`${this.base}/${path}`);
     url.searchParams.set('access_token', token);
     url.searchParams.set('appsecret_proof', this.proof(token));
-    const response = await fetch(url, {
-      method,
-      headers: body ? { 'content-type': 'application/x-www-form-urlencoded' } : undefined,
-      body: body ? new URLSearchParams(body) : undefined,
-    });
-    const result = (await response.json()) as T & {
+    type GraphResult = T & {
       error?: {
         message?: string;
         code?: number;
@@ -57,11 +52,36 @@ export class MetaFacebookPublisher implements FacebookPublisher {
         fbtrace_id?: string;
       };
     };
+    let response: Response;
+    let result: GraphResult;
+    try {
+      response = await fetch(url, {
+        method,
+        headers: body ? { 'content-type': 'application/x-www-form-urlencoded' } : undefined,
+        body: body ? new URLSearchParams(body) : undefined,
+      });
+      result = (await response.json()) as GraphResult;
+    } catch (failure) {
+      const cause = failure instanceof Error ? failure.cause : undefined;
+      const rawCode =
+        cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+      const code =
+        typeof rawCode === 'string' && /^[A-Z0-9_]+$/.test(rawCode)
+          ? rawCode
+          : 'META_NETWORK_ERROR';
+      // Never include the request URL: it carries the Page token and appsecret_proof.
+      throw Object.assign(new Error(`No se pudo completar la conexión con Meta (${code}).`), {
+        code,
+        retryable: true,
+      });
+    }
     if (!response.ok || result.error) {
       const error = new Error(result.error?.message ?? 'Meta request failed') as Error & {
         meta?: unknown;
         retryable?: boolean;
+        code?: string;
       };
+      error.code = String(result.error?.code ?? response.status);
       error.meta = {
         code: result.error?.code,
         subcode: result.error?.error_subcode,

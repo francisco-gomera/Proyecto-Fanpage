@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { ConflictException, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import IORedis from 'ioredis';
 import { jobIds, type PublishMediaJobV1 } from '@fanpage/contracts';
@@ -8,6 +8,16 @@ export class SchedulingService implements OnModuleDestroy {
   private queue = new Queue<PublishMediaJobV1>('facebook-publishing', {
     connection: this.connection,
   });
+  async assertRetryAvailable(postId: string, revision: number, step: 'publish' | 'comment') {
+    const job = await this.queue.getJob(jobIds[step](postId, revision));
+    if (!job) return;
+    const state = await job.getState();
+    if (['active', 'waiting', 'delayed', 'prioritized', 'waiting-children'].includes(state)) {
+      throw new ConflictException(
+        'Ya hay un intento en curso o un reintento automático pendiente. Espera y actualiza el estado.',
+      );
+    }
+  }
   async enqueue(postId: string, revision: number, scheduledFor: Date | null) {
     const delay = Math.max(0, (scheduledFor?.getTime() ?? Date.now()) - Date.now());
     await this.queue.add(

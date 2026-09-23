@@ -11,6 +11,7 @@ export default function Detail() {
   const [post, setPost] = useState<any>();
   const [error, setError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
+  const [pendingIds, setPendingIds] = useState<string[]>([]);
 
   async function load() {
     try {
@@ -25,6 +26,9 @@ export default function Detail() {
   }, [id]);
 
   async function action(name: string, body?: unknown) {
+    if (pendingIds.includes(id)) return;
+    setPendingIds((ids) => [...ids, id]);
+    setError('');
     try {
       setActionNotice('');
       await api(`/posts/${id}/${name}`, {
@@ -38,10 +42,16 @@ export default function Detail() {
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al ejecutar la acción');
+      await load();
+    } finally {
+      setPendingIds((ids) => ids.filter((value) => value !== id));
     }
   }
 
   async function actionOnPost(targetPostId: string, name: string) {
+    if (pendingIds.includes(targetPostId)) return;
+    setPendingIds((ids) => [...ids, targetPostId]);
+    setError('');
     try {
       setActionNotice('');
       await api(`/posts/${targetPostId}/${name}`, {
@@ -51,17 +61,27 @@ export default function Detail() {
         setActionNotice('Se ignoró el error para esta Page. Ya no se contará como fallo.');
       } else if (name === 'retry-publish') {
         setActionNotice('Reintento de publicación encolado.');
+      } else if (name === 'retry-comment') {
+        setActionNotice('Reintento del comentario encolado. La publicación ya está en Facebook.');
       }
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al procesar la acción');
+      await load();
+    } finally {
+      setPendingIds((ids) => ids.filter((value) => value !== targetPostId));
     }
   }
 
   // Identify failed pages in this multi-page post or single post
-  const failedPosts = (post?.relatedPosts && post.relatedPosts.length > 0)
-    ? post.relatedPosts.filter((p: any) => ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status))
-    : (post && ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(post.status) ? [post] : []);
+  const failedPosts =
+    post?.relatedPosts && post.relatedPosts.length > 0
+      ? post.relatedPosts.filter((p: any) =>
+          ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status),
+        )
+      : post && ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(post.status)
+        ? [post]
+        : [];
 
   return (
     <AppShell>
@@ -79,22 +99,35 @@ export default function Detail() {
 
       {error && <div className="error">{error}</div>}
       {actionNotice && (
-        <div className="card" style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', color: '#166534', marginBottom: 16 }}>
+        <div
+          className="card"
+          style={{
+            background: '#f0fdf4',
+            border: '1px solid #bbf7d0',
+            color: '#166534',
+            marginBottom: 16,
+          }}
+        >
           {actionNotice}
         </div>
       )}
 
       {/* ERROR ALERT BOX WITH RETRY, RECONNECT, IGNORE */}
       {failedPosts.length > 0 && (
-        <div className="card" style={{ border: '1px solid #fca5a5', background: '#fef2f2', marginBottom: 20 }}>
+        <div
+          className="card"
+          style={{ border: '1px solid #fca5a5', background: '#fef2f2', marginBottom: 20 }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
             <span style={{ fontSize: '1.6rem' }}>⚠️</span>
             <div>
               <h3 style={{ margin: 0, color: '#991b1b', fontSize: '1.1rem' }}>
-                Error en la subida / publicación ({failedPosts.length} {failedPosts.length === 1 ? 'Page con error' : 'Pages con error'})
+                Publicaciones o comentarios pendientes de resolver ({failedPosts.length}{' '}
+                {failedPosts.length === 1 ? 'Page' : 'Pages'})
               </h3>
               <p style={{ margin: 0, fontSize: '0.88rem', color: '#b91c1c' }}>
-                El video se conserva temporalmente en Cloudflare R2 hasta que todas las Pages se publiquen o se ignoren los errores.
+                El video se conserva temporalmente en Cloudflare R2 hasta que todas las Pages se
+                publiquen o se ignoren los errores.
               </p>
             </div>
           </div>
@@ -113,7 +146,15 @@ export default function Detail() {
                   gap: 10,
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                  }}
+                >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     {failed.facebookPage.pictureUrl ? (
                       <img
@@ -126,8 +167,13 @@ export default function Detail() {
                       <strong style={{ color: '#111827' }}>{failed.facebookPage.name}</strong>
                       <div style={{ fontSize: '0.78rem', color: '#6b7280' }}>ID: {failed.id}</div>
                     </div>
-                    <span className="badge warn" style={{ fontSize: '0.75rem', padding: '3px 8px' }}>
-                      {failed.status}
+                    <span
+                      className="badge warn"
+                      style={{ fontSize: '0.75rem', padding: '3px 8px' }}
+                    >
+                      {failed.status === 'COMMENT_FAILED'
+                        ? 'Publicado · comentario fallido'
+                        : 'Publicación fallida'}
                     </span>
                   </div>
 
@@ -135,15 +181,27 @@ export default function Detail() {
                     <button
                       className="btn"
                       style={{ fontSize: '0.85rem', padding: '6px 14px' }}
-                      onClick={() => actionOnPost(failed.id, 'retry-publish')}
-                      title="Reintentar publicar en esta Page"
+                      disabled={pendingIds.includes(failed.id)}
+                      onClick={() =>
+                        actionOnPost(
+                          failed.id,
+                          failed.status === 'COMMENT_FAILED' ? 'retry-comment' : 'retry-publish',
+                        )
+                      }
+                      title={
+                        failed.status === 'COMMENT_FAILED'
+                          ? 'Reintentar sólo el comentario'
+                          : 'Reintentar publicar en esta Page'
+                      }
                     >
-                      🔄 Reintentar
+                      {failed.status === 'COMMENT_FAILED'
+                        ? 'Reintentar comentario'
+                        : 'Reintentar publicación'}
                     </button>
                     <a
                       className="btn secondary"
                       style={{ fontSize: '0.85rem', padding: '6px 14px', textDecoration: 'none' }}
-                      href="/facebook/pages"
+                      href="/settings/facebook"
                       title="Revisar conexión y permisos de la página"
                     >
                       🔗 Reconectar página
@@ -166,7 +224,16 @@ export default function Detail() {
                 </div>
 
                 {failed.lastErrorMessage && (
-                  <div style={{ fontSize: '0.85rem', color: '#dc2626', background: '#fff5f5', padding: '8px 12px', borderRadius: 6, borderLeft: '3px solid #ef4444' }}>
+                  <div
+                    style={{
+                      fontSize: '0.85rem',
+                      color: '#dc2626',
+                      background: '#fff5f5',
+                      padding: '8px 12px',
+                      borderRadius: 6,
+                      borderLeft: '3px solid #ef4444',
+                    }}
+                  >
                     <b>Detalle del error:</b> {failed.lastErrorMessage}
                   </div>
                 )}
@@ -219,7 +286,9 @@ export default function Detail() {
             <p style={{ whiteSpace: 'pre-wrap' }}>{post.message || 'Sin texto principal'}</p>
 
             {post.firstComment && (
-              <div style={{ borderLeft: '3px solid var(--primary)', paddingLeft: 14, marginTop: 16 }}>
+              <div
+                style={{ borderLeft: '3px solid var(--primary)', paddingLeft: 14, marginTop: 16 }}
+              >
                 <b>Primer comentario como Page</b>
                 <p>{post.firstComment}</p>
               </div>
@@ -228,19 +297,31 @@ export default function Detail() {
             <div className="actions" style={{ marginTop: 24 }}>
               {post.status === 'PUBLISH_FAILED' && (
                 <>
-                  <button className="btn" onClick={() => action('retry-publish')}>
+                  <button
+                    className="btn"
+                    disabled={pendingIds.includes(id)}
+                    onClick={() => action('retry-publish')}
+                  >
                     Reintentar publicación
                   </button>
-                  <a className="btn secondary" href="/facebook/pages">
+                  <a className="btn secondary" href="/settings/facebook">
                     Reconectar página
                   </a>
-                  <button className="btn" style={{ background: '#f3f4f6', color: '#374151' }} onClick={() => action('ignore')}>
+                  <button
+                    className="btn"
+                    style={{ background: '#f3f4f6', color: '#374151' }}
+                    onClick={() => action('ignore')}
+                  >
                     Ignorar
                   </button>
                 </>
               )}
               {post.status === 'COMMENT_FAILED' && (
-                <button className="btn" onClick={() => action('retry-comment')}>
+                <button
+                  className="btn"
+                  disabled={pendingIds.includes(id)}
+                  onClick={() => action('retry-comment')}
+                >
                   Reintentar comentario
                 </button>
               )}
@@ -248,9 +329,10 @@ export default function Detail() {
                 <button
                   className="btn danger"
                   onClick={() => {
-                    const msg = post.relatedPosts?.length > 1
-                      ? '¿Estás seguro de cancelar esta publicación programada para todas las Pages? Se eliminarán permanentemente el video y la miniatura de Cloudflare R2, y se borrará el registro de la publicación del calendario.'
-                      : '¿Estás seguro de cancelar esta publicación programada? Se eliminarán permanentemente el video y la miniatura de Cloudflare R2, y se borrará el registro de la publicación del calendario.';
+                    const msg =
+                      post.relatedPosts?.length > 1
+                        ? '¿Estás seguro de cancelar esta publicación programada para todas las Pages? Se eliminarán permanentemente el video y la miniatura de Cloudflare R2, y se borrará el registro de la publicación del calendario.'
+                        : '¿Estás seguro de cancelar esta publicación programada? Se eliminarán permanentemente el video y la miniatura de Cloudflare R2, y se borrará el registro de la publicación del calendario.';
                     if (window.confirm(msg)) {
                       action('cancel', { cancelAll: true });
                     }
@@ -266,66 +348,212 @@ export default function Detail() {
               )}
             </div>
 
-            {/* RELATED POSTS LIST (IF POSTED TO MULTIPLE PAGES) */}
-            {post.relatedPosts && post.relatedPosts.length > 1 && (
-              <div style={{ marginTop: 28, paddingTop: 20, borderTop: '1px solid var(--border)' }}>
-                <h3 style={{ fontSize: '1rem', marginBottom: 12 }}>
-                  Pages en esta publicación ({post.relatedPosts.length})
-                </h3>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {post.relatedPosts.map((rel: any) => (
-                    <div
-                      key={rel.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '10px 14px',
-                        background: 'var(--panel-2, #f8fafc)',
-                        borderRadius: 8,
-                        border: '1px solid var(--border, #e2e8f0)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        {rel.facebookPage.pictureUrl ? (
-                          <img
-                            src={rel.facebookPage.pictureUrl}
-                            alt=""
-                            style={{ width: 30, height: 30, borderRadius: '50%' }}
-                          />
-                        ) : null}
-                        <div>
-                          <strong>{rel.facebookPage.name}</strong>
-                          {rel.id === post.id && (
-                            <span style={{ fontSize: '0.75rem', color: 'var(--muted)', marginLeft: 6 }}>
-                              (viendo actualmente)
-                            </span>
-                          )}
-                          {rel.status === 'COMPLETED' && rel.facebookPermalink && (
+            {/* LISTADO DE PAGINAS VINCULADAS (SINGLE O MULTI-PAGE) */}
+            {(() => {
+              const pagesList =
+                post.relatedPosts && post.relatedPosts.length > 0 ? post.relatedPosts : [post];
+              const isMulti = pagesList.length > 1;
+
+              return (
+                <div
+                  style={{
+                    marginTop: 28,
+                    paddingTop: 22,
+                    borderTop: '1px solid var(--border)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginBottom: 14,
+                      flexWrap: 'wrap',
+                      gap: 8,
+                    }}
+                  >
+                    <div>
+                      <h3
+                        style={{
+                          fontSize: '1.05rem',
+                          fontWeight: 800,
+                          margin: 0,
+                          color: 'var(--ink)',
+                        }}
+                      >
+                        {isMulti
+                          ? `Páginas vinculadas (${pagesList.length} Facebook Pages)`
+                          : 'Página de publicación'}
+                      </h3>
+                      <p style={{ margin: '3px 0 0', fontSize: '0.82rem', color: 'var(--muted)' }}>
+                        {isMulti
+                          ? 'Esta publicación está enlazada y distribuida en las siguientes páginas:'
+                          : 'Página de Facebook asignada a esta publicación:'}
+                      </p>
+                    </div>
+                    {isMulti && (
+                      <span
+                        className="badge"
+                        style={{
+                          background: 'rgba(79, 70, 229, 0.12)',
+                          color: '#4f46e5',
+                          border: '1px solid rgba(79, 70, 229, 0.25)',
+                          fontWeight: 700,
+                        }}
+                      >
+                        📢 Multi-Página (${pagesList.length})
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {pagesList.map((rel: any) => {
+                      const isCurrent = rel.id === post.id;
+                      const hasError = rel.status.includes('FAILED');
+                      const isDone = rel.status === 'COMPLETED' || rel.status === 'PUBLISHED';
+                      const isSched = ['SCHEDULED', 'QUEUED', 'PUBLISHING'].includes(rel.status);
+
+                      return (
+                        <div
+                          key={rel.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '12px 16px',
+                            background: isCurrent ? '#f5f7ff' : 'var(--panel-2, #f8fafc)',
+                            borderRadius: 10,
+                            border: isCurrent
+                              ? '1.5px solid #818cf8'
+                              : '1px solid var(--border, #e2e8f0)',
+                            transition: 'all 0.15s ease',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                            {rel.facebookPage?.pictureUrl ? (
+                              <img
+                                src={rel.facebookPage.pictureUrl}
+                                alt=""
+                                style={{
+                                  width: 36,
+                                  height: 36,
+                                  borderRadius: '50%',
+                                  border: '1.5px solid rgba(79, 70, 229, 0.2)',
+                                  objectFit: 'cover',
+                                }}
+                              />
+                            ) : (
+                              <div
+                                style={{
+                                  width: 36,
+                                  height: 36,
+                                  borderRadius: '50%',
+                                  background: '#e2e8f0',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  fontWeight: 700,
+                                  fontSize: 14,
+                                  color: '#64748b',
+                                }}
+                              >
+                                {rel.facebookPage?.name?.slice(0, 1) || 'F'}
+                              </div>
+                            )}
+
                             <div>
-                              <a href={rel.facebookPermalink} target="_blank" style={{ fontSize: '0.8rem', color: '#2563eb' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <strong style={{ fontSize: '0.92rem', color: '#0f172a' }}>
+                                  {rel.facebookPage?.name || 'Facebook Page'}
+                                </strong>
+                                {isCurrent && (
+                                  <span
+                                    style={{
+                                      fontSize: '0.72rem',
+                                      fontWeight: 700,
+                                      background: '#4f46e5',
+                                      color: '#ffffff',
+                                      padding: '2px 7px',
+                                      borderRadius: 4,
+                                    }}
+                                  >
+                                    Página actual
+                                  </span>
+                                )}
+                              </div>
+
+                              <div
+                                style={{ fontSize: '0.78rem', color: 'var(--muted)', marginTop: 2 }}
+                              >
+                                {isDone && rel.publishedAt
+                                  ? `Publicada el ${new Date(rel.publishedAt).toLocaleString('es')}`
+                                  : rel.scheduledFor
+                                    ? `Programada para ${new Date(rel.scheduledFor).toLocaleString('es')}`
+                                    : 'Sin fecha programada'}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 10,
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            {isDone && rel.facebookPermalink && (
+                              <a
+                                href={rel.facebookPermalink}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="btn secondary"
+                                style={{
+                                  fontSize: '0.78rem',
+                                  padding: '4px 10px',
+                                  textDecoration: 'none',
+                                }}
+                              >
                                 Ver en Facebook ↗
                               </a>
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                            )}
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {rel.id !== post.id && (
-                          <Link href={`/posts/${rel.id}`} style={{ fontSize: '0.8rem', color: '#2563eb' }}>
-                            Abrir
-                          </Link>
-                        )}
-                        <span className={`badge ${rel.status.includes('FAILED') ? 'warn' : ''}`}>
-                          {rel.status}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                            {!isCurrent && (
+                              <Link
+                                href={`/posts/${rel.id}`}
+                                className="btn secondary"
+                                style={{ fontSize: '0.78rem', padding: '4px 10px' }}
+                              >
+                                Ver detalle →
+                              </Link>
+                            )}
+
+                            <span
+                              className={`badge ${hasError ? 'warn' : ''}`}
+                              style={{
+                                fontSize: '0.75rem',
+                                padding: '3px 9px',
+                                background: isDone ? '#ecfdf5' : hasError ? '#fef2f2' : '#eff6ff',
+                                color: isDone ? '#047857' : hasError ? '#b91c1c' : '#1d4ed8',
+                                border: `1px solid ${isDone ? '#a7f3d0' : hasError ? '#fecaca' : '#bfdbfe'}`,
+                              }}
+                            >
+                              {isDone
+                                ? '✓ Publicada'
+                                : hasError
+                                  ? '⚠️ Con error'
+                                  : isSched
+                                    ? '🕒 Programada'
+                                    : rel.status}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </section>
 
           <aside className="card">
@@ -343,18 +571,35 @@ export default function Detail() {
             </p>
             {post.lastErrorMessage && <div className="error">{post.lastErrorMessage}</div>}
             {post.status === 'CANCELLED' && (
-              <div style={{ marginTop: 16, padding: 14, borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '0.88rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, fontWeight: 700 }}>
+              <div
+                style={{
+                  marginTop: 16,
+                  padding: 14,
+                  borderRadius: 8,
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#991b1b',
+                  fontSize: '0.88rem',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    marginBottom: 4,
+                    fontWeight: 700,
+                  }}
+                >
                   <span>🚫</span>
                   <span>Publicación programada cancelada</span>
                 </div>
                 <p style={{ margin: 0, fontSize: '0.82rem', color: '#b91c1c', lineHeight: 1.4 }}>
-                  Tanto el archivo de video como la imagen miniatura fueron eliminados permanentemente de Cloudflare R2 para no consumir almacenamiento.
+                  Tanto el archivo de video como la imagen miniatura fueron eliminados
+                  permanentemente de Cloudflare R2 para no consumir almacenamiento.
                 </p>
               </div>
             )}
-
-
           </aside>
         </div>
       )}

@@ -35,7 +35,14 @@ export class PostsService {
       },
     },
     mediaAsset: {
-      select: { id: true, type: true, status: true, originalName: true, mimeType: true, storageKey: true },
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        originalName: true,
+        mimeType: true,
+        storageKey: true,
+      },
     },
     attempts: { orderBy: { startedAt: 'desc' as const }, take: 20 },
   };
@@ -179,7 +186,9 @@ export class PostsService {
             } else {
               previewUrl = await this.storage.presignDownload(row.mediaAsset.storageKey, 3600);
             }
-          } catch {}
+          } catch {
+            // Preview storage failures must not hide publication history.
+          }
         }
         return { ...row, previewUrl };
       }),
@@ -208,7 +217,9 @@ export class PostsService {
         } else {
           previewUrl = await this.storage.presignDownload(post.mediaAsset.storageKey, 3600);
         }
-      } catch {}
+      } catch {
+        // The publication remains readable when its optional preview is unavailable.
+      }
     }
 
     let relatedPosts: any[] = [];
@@ -368,9 +379,25 @@ export class PostsService {
   }
   async retryPublish(userId: string, workspaceId: string, id: string) {
     const post = await this.get(workspaceId, id);
-    if (post.status !== 'PUBLISH_FAILED' || post.facebookObjectId) throw new ConflictException();
-    const updated = await this.prisma.scheduledPost.update({
-      where: { id },
+    if (post.status === 'COMMENT_FAILED') {
+      throw new ConflictException(
+        'La publicación ya existe en Facebook. Usa Reintentar comentario.',
+      );
+    }
+    if (post.status !== 'PUBLISH_FAILED' || post.facebookObjectId) {
+      throw new ConflictException(
+        'No se puede republicar en el estado actual. Actualiza el detalle.',
+      );
+    }
+    await this.scheduling.assertRetryAvailable(id, post.revision, 'publish');
+    const updated = await this.prisma.scheduledPost.updateMany({
+      where: {
+        id,
+        workspaceId,
+        revision: post.revision,
+        status: 'PUBLISH_FAILED',
+        facebookObjectId: null,
+      },
       data: {
         status: 'QUEUED',
         revision: { increment: 1 },
@@ -378,20 +405,70 @@ export class PostsService {
         lastErrorMessage: null,
       },
     });
-    await this.scheduling.enqueue(id, updated.revision, null);
+    if (updated.count !== 1) throw new ConflictException('El estado cambió. Actualiza el detalle.');
+    const revision = post.revision + 1;
+    try {
+      await this.scheduling.enqueue(id, revision, null);
+    } catch (error) {
+      await this.prisma.scheduledPost.updateMany({
+        where: { id, revision, status: 'QUEUED' },
+        data: {
+          status: 'PUBLISH_FAILED',
+          lastErrorCode: 'QUEUE_ERROR',
+          lastErrorMessage: 'No se pudo encolar el reintento.',
+        },
+      });
+      throw error;
+    }
     await this.audit(userId, workspaceId, 'post.retry_publish', id);
-    return updated;
+    return this.get(workspaceId, id);
   }
   async retryComment(userId: string, workspaceId: string, id: string) {
     const post = await this.get(workspaceId, id);
-    if (post.status !== 'COMMENT_FAILED' || !post.facebookObjectId) throw new ConflictException();
-    const updated = await this.prisma.scheduledPost.update({
-      where: { id },
-      data: { status: 'COMMENT_PENDING', lastErrorCode: null, lastErrorMessage: null },
+    if (
+      post.status !== 'COMMENT_FAILED' ||
+      !post.facebookObjectId ||
+      post.facebookCommentId ||
+      !post.firstComment?.trim()
+    ) {
+      throw new ConflictException(
+        'Sólo se puede reintentar un comentario fallido de una publicación existente. Actualiza el detalle.',
+      );
+    }
+    await this.scheduling.assertRetryAvailable(id, post.revision, 'comment');
+    const updated = await this.prisma.scheduledPost.updateMany({
+      where: {
+        id,
+        workspaceId,
+        revision: post.revision,
+        status: 'COMMENT_FAILED',
+        facebookCommentId: null,
+      },
+      data: {
+        status: 'COMMENT_PENDING',
+        revision: { increment: 1 },
+        lastErrorCode: null,
+        lastErrorMessage: null,
+      },
     });
-    await this.scheduling.enqueueComment(id, updated.revision);
+    if (updated.count !== 1) throw new ConflictException('El estado cambió. Actualiza el detalle.');
+    // A failed job remains in Redis; a new revision gives the manual retry a new job ID.
+    const revision = post.revision + 1;
+    try {
+      await this.scheduling.enqueueComment(id, revision);
+    } catch (error) {
+      await this.prisma.scheduledPost.updateMany({
+        where: { id, revision, status: 'COMMENT_PENDING' },
+        data: {
+          status: 'COMMENT_FAILED',
+          lastErrorCode: 'QUEUE_ERROR',
+          lastErrorMessage: 'No se pudo encolar el comentario.',
+        },
+      });
+      throw error;
+    }
     await this.audit(userId, workspaceId, 'post.retry_comment', id);
-    return updated;
+    return this.get(workspaceId, id);
   }
   async cleanupCancelledMediaAsset(mediaAssetId: string, cancellingPostIds: string[] = []) {
     try {
@@ -429,7 +506,9 @@ export class PostsService {
         // 1. Delete main file (video or image) from R2
         if (await this.storage.exists(media.storageKey)) {
           await this.storage.delete(media.storageKey);
-          console.log(`[Media Cleanup - Cancelled] Deleted main media from R2: ${media.storageKey}`);
+          console.log(
+            `[Media Cleanup - Cancelled] Deleted main media from R2: ${media.storageKey}`,
+          );
         }
 
         // 2. Delete WebP thumbnail from R2 if present
@@ -450,7 +529,10 @@ export class PostsService {
         await this.checkAndCleanupMediaAsset(mediaAssetId);
       }
     } catch (err) {
-      console.error('[Media Cleanup - Cancelled] Error cleaning up R2 assets on cancellation:', err);
+      console.error(
+        '[Media Cleanup - Cancelled] Error cleaning up R2 assets on cancellation:',
+        err,
+      );
     }
   }
 
@@ -477,7 +559,9 @@ export class PostsService {
         );
         if (await this.storage.exists(media.storageKey)) {
           await this.storage.delete(media.storageKey);
-          console.log(`[Media Cleanup API] Deleted ${media.storageKey} from R2. Preserved WebP thumbnail.`);
+          console.log(
+            `[Media Cleanup API] Deleted ${media.storageKey} from R2. Preserved WebP thumbnail.`,
+          );
         }
       }
     } catch (err) {

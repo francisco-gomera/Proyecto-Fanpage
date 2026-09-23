@@ -12,6 +12,7 @@ import { MediaController } from '../media/media.controller';
 import { MediaService } from '../media/media.service';
 import { FacebookConnectionController } from '../facebook-pages/facebook-pages.controller';
 import { FacebookPagesService } from '../facebook-pages/facebook-pages.service';
+import { OBJECT_STORAGE } from '../storage/object-storage.port';
 
 const database = {
   session: {
@@ -54,6 +55,7 @@ const scheduling = { enqueue: vi.fn().mockResolvedValue(undefined) };
     PostsService,
     { provide: PrismaService, useValue: database },
     { provide: SchedulingService, useValue: scheduling },
+    { provide: OBJECT_STORAGE, useValue: {} },
     { provide: MediaService, useValue: media },
     { provide: FacebookPagesService, useValue: pages },
   ],

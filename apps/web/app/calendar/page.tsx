@@ -7,6 +7,73 @@ import { AppShell } from '../../components/app-shell';
 import { api } from '../../lib/api';
 import './calendar.css';
 
+type GroupedCalendarPost = {
+  id: string;
+  primaryPost: CalendarPost;
+  allPosts: CalendarPost[];
+  pageCount: number;
+  pages: { id: string; name: string; pictureUrl?: string | null }[];
+  facebookPage: CalendarPost['facebookPage'];
+  status: string;
+  message: string;
+  previewUrl?: string | null;
+  mediaAsset?: CalendarPost['mediaAsset'];
+  scheduledFor?: string | null;
+  publishedAt?: string | null;
+  createdAt: string;
+};
+
+function groupCalendarPosts(posts: CalendarPost[]): GroupedCalendarPost[] {
+  const groups = new Map<string, CalendarPost[]>();
+  for (const post of posts) {
+    const timeKey = post.scheduledFor
+      ? new Date(post.scheduledFor).toISOString().slice(0, 16)
+      : (post.publishedAt ? new Date(post.publishedAt).toISOString().slice(0, 16) : 'notime');
+    const gKey = post.mediaAsset?.id
+      ? `media_${post.mediaAsset.id}_${timeKey}`
+      : `msg_${post.message}_${timeKey}`;
+
+    const g = groups.get(gKey) ?? [];
+    g.push(post);
+    groups.set(gKey, g);
+  }
+
+  const result: GroupedCalendarPost[] = [];
+  for (const group of groups.values()) {
+    const primary = group[0];
+    if (!primary) continue;
+    const pages = group.map((p) => p.facebookPage).filter(Boolean);
+
+    let status = primary.status;
+    const hasFailed = group.some((p) => ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status));
+    const allCompleted = group.every((p) => ['COMPLETED', 'PUBLISHED'].includes(p.status));
+    if (hasFailed) {
+      status = 'PUBLISH_FAILED';
+    } else if (allCompleted) {
+      status = 'COMPLETED';
+    }
+
+    result.push({
+      id: primary.id,
+      primaryPost: primary,
+      allPosts: group,
+      pageCount: group.length,
+      pages,
+      facebookPage: primary.facebookPage,
+      status,
+      message: primary.message,
+      previewUrl: primary.previewUrl,
+      mediaAsset: primary.mediaAsset,
+      scheduledFor: primary.scheduledFor,
+      publishedAt: primary.publishedAt,
+      createdAt: primary.createdAt,
+    });
+  }
+
+  return result;
+}
+
+
 type PostCategory = 'scheduled' | 'draft' | 'published' | 'failed';
 
 type CalendarPost = {
@@ -89,7 +156,7 @@ function dateKey(date: Date): string {
   ).padStart(2, '0')}`;
 }
 
-function getPostDate(post: CalendarPost): Date {
+function getPostDate(post: { scheduledFor?: string | null; publishedAt?: string | null; createdAt: string }): Date {
   const raw = post.scheduledFor || post.publishedAt || post.createdAt;
   return new Date(raw);
 }
@@ -105,6 +172,11 @@ export default function Calendar() {
   const [error, setError] = useState('');
   const [showUnscheduled, setShowUnscheduled] = useState(false);
   const [highlightedPostId, setHighlightedPostId] = useState<string | null>(null);
+  const [selectedDayModal, setSelectedDayModal] = useState<{
+    date: Date;
+    dateKey: string;
+    posts: GroupedCalendarPost[];
+  } | null>(null);
 
   // Load pages and posts
   useEffect(() => {
@@ -186,18 +258,23 @@ export default function Calendar() {
     return filteredPosts.filter((p) => !p.scheduledFor && !p.publishedAt);
   }, [filteredPosts]);
 
-  // Map posts by date key
+  // Map and group posts by date key (grouping multi-page posts into one)
   const postsByDateKey = useMemo(() => {
-    const map = new Map<string, CalendarPost[]>();
+    const rawMap = new Map<string, CalendarPost[]>();
     for (const post of filteredPosts) {
       if (!post.scheduledFor && !post.publishedAt) continue;
       const d = getPostDate(post);
       const k = dateKey(d);
-      const list = map.get(k) ?? [];
+      const list = rawMap.get(k) ?? [];
       list.push(post);
-      map.set(k, list);
+      rawMap.set(k, list);
     }
-    return map;
+
+    const groupedMap = new Map<string, GroupedCalendarPost[]>();
+    for (const [k, list] of rawMap.entries()) {
+      groupedMap.set(k, groupCalendarPosts(list));
+    }
+    return groupedMap;
   }, [filteredPosts]);
 
   // Navigation handlers
@@ -469,8 +546,12 @@ export default function Calendar() {
               Haz clic en cualquiera para abrirlo y fijar su fecha de publicación.
             </p>
             <div className="unscheduled-drafts-grid">
-              {unscheduledDrafts.map((post) => (
-                <PostCardItem key={post.id} post={post} isHighlighted={post.id === highlightedPostId} />
+              {groupCalendarPosts(unscheduledDrafts).map((post) => (
+                <PostCardItem
+                  key={post.id}
+                  post={post}
+                  isHighlighted={post.allPosts.some((p) => p.id === highlightedPostId)}
+                />
               ))}
             </div>
           </div>
@@ -527,9 +608,30 @@ export default function Calendar() {
                       </div>
 
                       <div className="day-posts-list">
-                        {dayPosts.map((post) => (
-                          <PostCardItem key={post.id} post={post} isHighlighted={post.id === highlightedPostId} />
+                        {dayPosts.slice(0, 2).map((post) => (
+                          <PostCardItem
+                            key={post.id}
+                            post={post}
+                            isHighlighted={post.allPosts.some((p) => p.id === highlightedPostId)}
+                          />
                         ))}
+                        {dayPosts.length > 2 && (
+                          <button
+                            type="button"
+                            className="day-more-posts-btn"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setSelectedDayModal({
+                                date: day.date,
+                                dateKey: day.key,
+                                posts: dayPosts,
+                              });
+                            }}
+                          >
+                            +{dayPosts.length - 2} más
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -582,9 +684,31 @@ export default function Calendar() {
                               + {formatHour(hour)}
                             </Link>
                           ) : null}
-                          {hourPosts.map((post) => (
-                            <WeekPostCardItem key={post.id} post={post} isHighlighted={post.id === highlightedPostId} />
+                          {hourPosts.slice(0, 2).map((post) => (
+                            <WeekPostCardItem
+                              key={post.id}
+                              post={post}
+                              isHighlighted={post.allPosts.some((p) => p.id === highlightedPostId)}
+                            />
                           ))}
+                          {hourPosts.length > 2 && (
+                            <button
+                              type="button"
+                              className="day-more-posts-btn"
+                              style={{ fontSize: '10px', padding: '2px 4px' }}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setSelectedDayModal({
+                                  date: wd.date,
+                                  dateKey: wd.key,
+                                  posts: hourPosts,
+                                });
+                              }}
+                            >
+                              +{hourPosts.length - 2} más
+                            </button>
+                          )}
                         </div>
                       );
                     })}
@@ -595,12 +719,69 @@ export default function Calendar() {
           </div>
         )}
       </div>
+
+      {/* MODAL: VER TODAS LAS PUBLICACIONES DEL DIA */}
+      {selectedDayModal && (
+        <div className="day-modal-backdrop" onClick={() => setSelectedDayModal(null)}>
+          <div className="day-modal-container" onClick={(e) => e.stopPropagation()}>
+            <div className="day-modal-header">
+              <div>
+                <h3 className="day-modal-title">
+                  {selectedDayModal.date.toLocaleDateString('es', {
+                    weekday: 'long',
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                  })}
+                </h3>
+                <p className="day-modal-subtitle">
+                  {selectedDayModal.posts.length} {selectedDayModal.posts.length === 1 ? 'publicación' : 'publicaciones'} para este día
+                </p>
+              </div>
+              <button
+                type="button"
+                className="day-modal-close-btn"
+                onClick={() => setSelectedDayModal(null)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="day-modal-body">
+              {selectedDayModal.posts.map((post) => (
+                <PostCardItem
+                  key={post.id}
+                  post={post}
+                  isHighlighted={post.allPosts.some((p) => p.id === highlightedPostId)}
+                />
+              ))}
+            </div>
+
+            <div className="day-modal-footer">
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => setSelectedDayModal(null)}
+              >
+                Cerrar
+              </button>
+              <Link
+                href={`/posts/new?date=${selectedDayModal.dateKey}`}
+                className="btn"
+                onClick={() => setSelectedDayModal(null)}
+              >
+                + Nueva publicación
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
 
 // Subcomponent: Card inside Month View
-function PostCardItem({ post, isHighlighted }: { post: CalendarPost; isHighlighted?: boolean }) {
+function PostCardItem({ post, isHighlighted }: { post: GroupedCalendarPost; isHighlighted?: boolean }) {
   const category = getPostCategory(post.status);
   const meta = CATEGORY_META[category];
   const postDate = getPostDate(post);
@@ -609,8 +790,18 @@ function PostCardItem({ post, isHighlighted }: { post: CalendarPost; isHighlight
     minute: '2-digit',
   });
 
+  const pageNames = post.pages.map((p) => p.name).join(', ');
+  const cardTitle = post.pageCount > 1
+    ? `[${post.pageCount} Pages: ${pageNames}] ${post.message || post.mediaAsset?.originalName || 'Publicación'}`
+    : `${post.pages[0]?.name || 'Page'}: ${post.message || post.mediaAsset?.originalName || 'Publicación'}`;
+
   return (
-    <Link id={`post-card-${post.id}`} href={`/posts/${post.id}`} className={`calendar-post-card ${isHighlighted ? "highlighted-post-card" : ""}`} title={post.message || post.mediaAsset?.originalName}>
+    <Link
+      id={`post-card-${post.id}`}
+      href={`/posts/${post.id}`}
+      className={`calendar-post-card ${isHighlighted ? "highlighted-post-card" : ""}`}
+      title={cardTitle}
+    >
       {post.previewUrl ? (
         <img src={post.previewUrl} alt="" className="post-card-thumb" />
       ) : (
@@ -622,21 +813,38 @@ function PostCardItem({ post, isHighlighted }: { post: CalendarPost; isHighlight
       <div className="post-card-body">
         <div className="post-card-time-row">
           <span className="post-card-time">{timeFormatted}</span>
-          <span className={meta.badgeClass}>
+          <span className={meta.badgeClass} title={meta.label} style={{ padding: '2px 6px', fontSize: 11 }}>
             <span>{meta.icon}</span>
-            <span>{meta.label}</span>
           </span>
         </div>
-        <p className="post-card-text">
-          {post.message || post.mediaAsset?.originalName || 'Sin texto'}
-        </p>
+        {post.pageCount > 1 ? (
+          <div style={{ marginTop: 2 }}>
+            <span className="multi-pages-pill" title={`Distribuida en: ${pageNames}`}>
+              📢 {post.pageCount} Pages
+            </span>
+          </div>
+        ) : (
+          <div
+            style={{
+              fontSize: 11,
+              color: 'var(--muted)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              marginTop: 1,
+            }}
+            title={post.pages[0]?.name}
+          >
+            {post.pages[0]?.name}
+          </div>
+        )}
       </div>
     </Link>
   );
 }
 
 // Subcomponent: Card inside Week View (Karma style compact item)
-function WeekPostCardItem({ post, isHighlighted }: { post: CalendarPost; isHighlighted?: boolean }) {
+function WeekPostCardItem({ post, isHighlighted }: { post: GroupedCalendarPost; isHighlighted?: boolean }) {
   const category = getPostCategory(post.status);
   const meta = CATEGORY_META[category];
   const postDate = getPostDate(post);
@@ -645,11 +853,14 @@ function WeekPostCardItem({ post, isHighlighted }: { post: CalendarPost; isHighl
     minute: '2-digit',
   });
 
+  const pageNames = post.pages.map((p) => p.name).join(', ');
+
   return (
     <Link
       href={`/posts/${post.id}`}
-      id={`post-card-week-${post.id}`} className={`week-post-card cat-${category} ${isHighlighted ? "highlighted-post-card" : ""}`}
-      title={`${post.facebookPage?.name}: ${post.message || post.mediaAsset?.originalName}`}
+      id={`post-card-week-${post.id}`}
+      className={`week-post-card cat-${category} ${isHighlighted ? "highlighted-post-card" : ""}`}
+      title={`${pageNames}: ${post.message || post.mediaAsset?.originalName}`}
     >
       {post.previewUrl ? (
         <img src={post.previewUrl} alt="" style={{ width: 34, height: 34, borderRadius: 5, objectFit: 'cover' }} />
@@ -674,22 +885,30 @@ function WeekPostCardItem({ post, isHighlighted }: { post: CalendarPost; isHighl
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
           <b style={{ fontSize: 11, color: 'var(--ink)' }}>{timeFormatted}</b>
-          <span className={meta.badgeClass} style={{ padding: '1px 5px', fontSize: 10 }}>
-            {meta.label}
+          <span className={meta.badgeClass} title={meta.label} style={{ padding: '2px 6px', fontSize: 11 }}>
+            <span>{meta.icon}</span>
           </span>
         </div>
-        <p
-          style={{
-            fontSize: 11,
-            color: 'var(--muted)',
-            margin: 0,
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {post.message || post.mediaAsset?.originalName || 'Sin texto'}
-        </p>
+        {post.pageCount > 1 ? (
+          <div>
+            <span className="multi-pages-pill" style={{ fontSize: '9px', padding: '0 4px' }}>
+              📢 {post.pageCount} Pages
+            </span>
+          </div>
+        ) : (
+          <div
+            style={{
+              fontSize: 10,
+              color: 'var(--muted)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+            title={post.pages[0]?.name}
+          >
+            {post.pages[0]?.name}
+          </div>
+        )}
       </div>
     </Link>
   );
