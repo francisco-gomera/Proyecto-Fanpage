@@ -1,3 +1,4 @@
+import http from 'node:http';
 import { StructuredLogger, runWithTraceContext } from '@fanpage/logger';
 import { OutboxRelay } from './outbox-relay';
 import { Agent, setGlobalDispatcher } from 'undici';
@@ -259,9 +260,18 @@ async function bootstrap() {
       jobName: job?.name,
     });
   });
+  const port = process.env.PORT || 10000;
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok', service: 'fanpage-worker' }));
+  });
+  server.listen(port, () => {
+    workerLogger.info(`Worker health server listening on port ${port}`);
+  });
   workerLogger.info('Worker processes initialized and ready');
   async function shutdown() {
     workerLogger.info('Shutdown signal received, draining workers and closing connections...');
+    server.close();
     await outboxRelay.stop();
     await mediaQueue.close();
     await mediaWorker.close();
