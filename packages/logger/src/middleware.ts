@@ -1,3 +1,11 @@
+function sanitizeUrl(rawUrl: string): string {
+  if (!rawUrl.includes('?')) return rawUrl;
+  return rawUrl.replace(
+    /([?&](?:code|state|access_token|token|client_secret|appsecret_proof|signed_request)=)[^&]+/gi,
+    '$1[REDACTED]',
+  );
+}
+
 import crypto from 'node:crypto';
 import { runWithTraceContext } from './context.js';
 import { StructuredLogger } from './logger.js';
@@ -43,7 +51,8 @@ export function createHttpLoggingMiddleware(appLogger: StructuredLogger) {
     res.setHeader('x-request-id', requestId);
 
     const startTime = Date.now();
-    const url = req.originalUrl || req.url || req.path || '/';
+    const rawUrl = req.originalUrl || req.url || req.path || '/';
+    const url = sanitizeUrl(rawUrl);
     const isQuietPath = url.includes('/health/live') || url.includes('/health/liveness');
 
     runWithTraceContext({ requestId, traceId }, () => {

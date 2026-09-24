@@ -1,4 +1,9 @@
 const SENSITIVE_EXACT_KEYS = new Set([
+  'oauthcode',
+  'oauth_code',
+  'authcode',
+  'auth_code',
+  'state',
   'authorization',
   'proxy-authorization',
   'cookie',
@@ -30,6 +35,8 @@ const SENSITIVE_EXACT_KEYS = new Set([
 ]);
 
 const SAFE_KEYS = new Set([
+  'code',
+  'lastErrorCode',
   'keyversion',
   'encryptionkeyversion',
   'storagekey',
@@ -55,8 +62,11 @@ function sanitizeString(val: string): string {
   if (/^[a-zA-Z0-9-_]+\.[a-zA-Z0-9-_]+\.[a-zA-Z0-9-_]+$/.test(val) && val.length > 30) {
     return '[REDACTED_JWT]';
   }
-  if (val.includes('?') && (val.includes('access_token=') || val.includes('token='))) {
-    return val.replace(/([?&](?:access_)?token=)[^&]+/gi, '$1[REDACTED]');
+  if (val.includes('?')) {
+    return val.replace(
+      /([?&](?:code|state|access_token|token|client_secret|appsecret_proof|signed_request)=)[^&]+/gi,
+      '$1[REDACTED]',
+    );
   }
   return val;
 }

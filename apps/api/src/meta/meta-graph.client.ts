@@ -8,21 +8,83 @@ type GraphError = {
   error?: { code?: number; error_subcode?: number; is_transient?: boolean; fbtrace_id?: string };
 };
 
+function decodeBody(buffer: Buffer, encodingHeader: string | null): Buffer {
+  const encoding = encodingHeader?.toLowerCase().trim();
+
+  switch (encoding) {
+    case undefined:
+    case null:
+    case '':
+    case 'identity':
+      if (buffer.length >= 2 && buffer[0] === 0x1f && buffer[1] === 0x8b) {
+        return zlib.gunzipSync(buffer);
+      }
+      return buffer;
+
+    case 'gzip':
+    case 'x-gzip':
+      return zlib.gunzipSync(buffer);
+
+    case 'deflate':
+      try {
+        return zlib.inflateSync(buffer);
+      } catch {
+        return zlib.inflateRawSync(buffer);
+      }
+
+    case 'br':
+      return zlib.brotliDecompressSync(buffer);
+
+    case 'zstd':
+      if ('zstdDecompressSync' in zlib && typeof (zlib as any).zstdDecompressSync === 'function') {
+        return (zlib as any).zstdDecompressSync(buffer);
+      }
+      throw new Error('Zstd response received but current Node runtime cannot decode it');
+
+    default:
+      if (buffer.length >= 2 && buffer[0] === 0x1f && buffer[1] === 0x8b) {
+        return zlib.gunzipSync(buffer);
+      }
+      throw new Error(`Unsupported Content-Encoding from Meta: ${encoding}`);
+  }
+}
+
 async function parseJsonResponse<T>(response: Response): Promise<T> {
   const arrayBuffer = await response.arrayBuffer();
-  let buffer = Buffer.from(arrayBuffer);
-  const encoding = response.headers.get('content-encoding')?.toLowerCase();
+  const rawBuffer = Buffer.from(arrayBuffer);
+  const encoding = response.headers.get('content-encoding');
+  let decodedBuffer: Buffer;
 
-  if (encoding === 'gzip' || (buffer.length >= 2 && buffer[0] === 0x1f && buffer[1] === 0x8b)) {
-    buffer = zlib.gunzipSync(buffer);
-  } else if (encoding === 'deflate' || (buffer.length >= 2 && buffer[0] === 0x78)) {
-    buffer = zlib.inflateSync(buffer);
-  } else if (encoding === 'br') {
-    buffer = zlib.brotliDecompressSync(buffer);
+  try {
+    decodedBuffer = decodeBody(rawBuffer, encoding);
+  } catch (decodeError) {
+    logger.error('Meta response body decompression failed', decodeError, {
+      context: 'MetaGraphClient',
+      status: response.status,
+      contentType: response.headers.get('content-type'),
+      contentEncoding: encoding,
+      contentLength: response.headers.get('content-length'),
+      firstBytesHex: rawBuffer.subarray(0, 12).toString('hex'),
+      bodyLength: rawBuffer.length,
+    });
+    throw decodeError;
   }
 
-  const text = buffer.toString('utf8');
-  return JSON.parse(text) as T;
+  try {
+    return JSON.parse(decodedBuffer.toString('utf8')) as T;
+  } catch (originalError) {
+    logger.error('Meta returned a non-JSON response body', originalError, {
+      context: 'MetaGraphClient',
+      status: response.status,
+      contentType: response.headers.get('content-type'),
+      contentEncoding: encoding,
+      contentLength: response.headers.get('content-length'),
+      firstBytesHex: decodedBuffer.subarray(0, 12).toString('hex'),
+      rawBytesHex: rawBuffer.subarray(0, 12).toString('hex'),
+      bodyLength: decodedBuffer.length,
+    });
+    throw originalError;
+  }
 }
 
 @Injectable()
@@ -44,6 +106,7 @@ export class MetaGraphClient {
       ...requestInit,
       headers: {
         accept: 'application/json',
+        'accept-encoding': 'identity',
         ...requestInit.headers,
       },
     });
@@ -95,7 +158,10 @@ export class MetaGraphClient {
     let body: { access_token?: string; expires_in?: number; error?: any };
     try {
       response = await fetch(url, {
-        headers: { accept: 'application/json' },
+        headers: {
+          accept: 'application/json',
+          'accept-encoding': 'identity',
+        },
       });
       body = await parseJsonResponse<any>(response);
     } catch (netErr: any) {
