@@ -12,6 +12,8 @@ WORKDIR /app
 ENV DOCKER_BUILD=1
 ENV STANDALONE=true
 ENV NODE_ENV=production
+ARG NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json turbo.json tsconfig.base.json eslint.config.mjs ./
 COPY packages/ ./packages/
