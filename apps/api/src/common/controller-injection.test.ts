@@ -76,7 +76,6 @@ describe('controller dependency injection over HTTP', () => {
   const headers = { cookie: 'session=synthetic-test-session' };
 
   beforeAll(async () => {
-
     app = await NestFactory.create(ControllerTestModule, { logger: false });
     app.setGlobalPrefix('v1');
     app.use(cookieParser());
