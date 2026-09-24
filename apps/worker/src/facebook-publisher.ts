@@ -1,3 +1,4 @@
+import zlib from 'node:zlib';
 import { createHmac } from 'node:crypto';
 import { classifyMetaError } from '@fanpage/contracts';
 
@@ -36,6 +37,23 @@ export interface FacebookPublisher {
     type: 'IMAGE' | 'VIDEO';
     message: string;
   }): Promise<PublishedObject | null>;
+}
+
+async function parseJsonResponse<T>(response: Response): Promise<T> {
+  const arrayBuffer = await response.arrayBuffer();
+  let buffer = Buffer.from(arrayBuffer);
+  const encoding = response.headers.get('content-encoding')?.toLowerCase();
+
+  if (encoding === 'gzip' || (buffer.length >= 2 && buffer[0] === 0x1f && buffer[1] === 0x8b)) {
+    buffer = zlib.gunzipSync(buffer);
+  } else if (encoding === 'deflate' || (buffer.length >= 2 && buffer[0] === 0x78)) {
+    buffer = zlib.inflateSync(buffer);
+  } else if (encoding === 'br') {
+    buffer = zlib.brotliDecompressSync(buffer);
+  }
+
+  const text = buffer.toString('utf8');
+  return JSON.parse(text) as T;
 }
 
 export class MetaFacebookPublisher implements FacebookPublisher {
@@ -88,10 +106,13 @@ export class MetaFacebookPublisher implements FacebookPublisher {
       try {
         response = await fetch(url, {
           method,
-          headers: body ? { 'content-type': 'application/x-www-form-urlencoded' } : undefined,
+          headers: {
+            accept: 'application/json',
+            ...(body ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
+          },
           body: body ? new URLSearchParams(body) : undefined,
         });
-        result = (await response.json()) as GraphResult;
+        result = await parseJsonResponse<GraphResult>(response);
 
         // If Meta returned a transient rate limit (429) or transient 5xx on a GET request
         if (

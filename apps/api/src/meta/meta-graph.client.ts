@@ -1,11 +1,30 @@
 import { logger } from '@fanpage/logger';
 import { Injectable } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
+import zlib from 'node:zlib';
 import type { MetaApiError } from '@fanpage/contracts';
 
 type GraphError = {
   error?: { code?: number; error_subcode?: number; is_transient?: boolean; fbtrace_id?: string };
 };
+
+async function parseJsonResponse<T>(response: Response): Promise<T> {
+  const arrayBuffer = await response.arrayBuffer();
+  let buffer = Buffer.from(arrayBuffer);
+  const encoding = response.headers.get('content-encoding')?.toLowerCase();
+
+  if (encoding === 'gzip' || (buffer.length >= 2 && buffer[0] === 0x1f && buffer[1] === 0x8b)) {
+    buffer = zlib.gunzipSync(buffer);
+  } else if (encoding === 'deflate' || (buffer.length >= 2 && buffer[0] === 0x78)) {
+    buffer = zlib.inflateSync(buffer);
+  } else if (encoding === 'br') {
+    buffer = zlib.brotliDecompressSync(buffer);
+  }
+
+  const text = buffer.toString('utf8');
+  return JSON.parse(text) as T;
+}
+
 @Injectable()
 export class MetaGraphClient {
   private get baseUrl() {
@@ -21,8 +40,14 @@ export class MetaGraphClient {
       url.searchParams.set('access_token', token);
       url.searchParams.set('appsecret_proof', this.proof(token));
     }
-    const response = await fetch(url, requestInit);
-    const body = (await response.json()) as T & GraphError;
+    const response = await fetch(url, {
+      ...requestInit,
+      headers: {
+        accept: 'application/json',
+        ...requestInit.headers,
+      },
+    });
+    const body = await parseJsonResponse<T & GraphError>(response);
     if (!response.ok || body.error)
       throw this.normalize(
         body.error,
@@ -69,8 +94,10 @@ export class MetaGraphClient {
     let response: Response;
     let body: { access_token?: string; expires_in?: number; error?: any };
     try {
-      response = await fetch(url);
-      body = (await response.json()) as any;
+      response = await fetch(url, {
+        headers: { accept: 'application/json' },
+      });
+      body = await parseJsonResponse<any>(response);
     } catch (netErr: any) {
       const errLog = `[exchangeCode Network Error] ${new Date().toISOString()}: ${netErr?.message} ${netErr?.stack}\n`;
       logger.error(errLog, undefined, { context: 'MetaGraphClient' });
