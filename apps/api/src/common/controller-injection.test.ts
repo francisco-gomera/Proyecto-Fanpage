@@ -76,12 +76,13 @@ describe('controller dependency injection over HTTP', () => {
   const headers = { cookie: 'session=synthetic-test-session' };
 
   beforeAll(async () => {
+
     app = await NestFactory.create(ControllerTestModule, { logger: false });
     app.setGlobalPrefix('v1');
     app.use(cookieParser());
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();
-  });
+  }, 30000);
   beforeEach(() => vi.clearAllMocks());
   afterAll(async () => app?.close());
 

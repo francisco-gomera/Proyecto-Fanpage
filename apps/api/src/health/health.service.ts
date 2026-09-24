@@ -1,4 +1,10 @@
-import { Inject, Injectable, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  OnModuleDestroy,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import IORedis from 'ioredis';
 import { PrismaService } from '../common/prisma.service';
 
@@ -18,7 +24,7 @@ export class HealthService implements OnModuleDestroy {
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
-    redisClient?: IORedis,
+    @Optional() redisClient?: IORedis,
   ) {
     if (redisClient) {
       this.redis = redisClient;

@@ -1,13 +1,17 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+
+const currentDir =
+  typeof __dirname !== 'undefined' ? __dirname : dirname(fileURLToPath(import.meta.url));
 
 function loadEnv() {
   const candidates = [
     resolve(process.cwd(), '.env'),
     resolve(process.cwd(), '../../.env'),
-    resolve(__dirname, '../../../.env'),
-    resolve(__dirname, '../../../../.env'),
+    resolve(currentDir, '../../../.env'),
+    resolve(currentDir, '../../../../.env'),
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) {

@@ -19,10 +19,9 @@ import { StorageModule } from './storage/storage.module';
   imports: [
     OutboxModule,
     ThrottlerModule.forRootAsync({
-      inject: [RedisThrottlerStorage],
-      useFactory: (storage: RedisThrottlerStorage) => ({
+      useFactory: () => ({
         throttlers: [{ name: 'default', ttl: 60000, limit: 120 }],
-        storage,
+        storage: new RedisThrottlerStorage(),
       }),
     }),
     PrismaModule,
@@ -37,6 +36,6 @@ import { StorageModule } from './storage/storage.module';
     HealthModule,
   ],
   controllers: [],
-  providers: [RedisThrottlerStorage, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

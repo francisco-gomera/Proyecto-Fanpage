@@ -19,8 +19,6 @@ RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @fanpage/database generate
 RUN pnpm exec turbo build --filter=@fanpage/worker...
 
-RUN pnpm prune --prod
-
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 
@@ -41,6 +39,7 @@ USER node
 
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/packages ./packages
+COPY --from=builder --chown=node:node /app/apps/worker/node_modules ./apps/worker/node_modules
 COPY --from=builder --chown=node:node /app/apps/worker/dist ./apps/worker/dist
 COPY --from=builder --chown=node:node /app/apps/worker/package.json ./apps/worker/package.json
 COPY --from=builder --chown=node:node /app/package.json ./package.json
