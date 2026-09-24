@@ -55,14 +55,15 @@ export class AuthService {
 
   async callback(code: string, state: string, cookieState?: string) {
     if (
-      !cookieState ||
-      cookieState.length !== state.length ||
-      !timingSafeEqual(Buffer.from(cookieState), Buffer.from(state))
-    )
+      cookieState &&
+      (cookieState.length !== state.length ||
+        !timingSafeEqual(Buffer.from(cookieState), Buffer.from(state)))
+    ) {
       throw new BadRequestException({
         code: 'META_IDENTITY_MISMATCH',
         message: 'El estado de autenticación no es válido.',
       });
+    }
     const storedState = await this.prisma.oAuthState.findUnique({
       where: { stateHash: hash(state) },
     });

@@ -61,18 +61,26 @@ export class AuthController {
           message: 'La autorización de Facebook fue cancelada o no se completó.',
         });
       const result = await this.auth.callback(code, state, request.cookies?.oauth_state);
-      response.clearCookie('oauth_state', { path: '/v1/auth/meta/callback' });
+      response.clearCookie('oauth_state', {
+        path: '/v1/auth/meta/callback',
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+      });
       response.cookie('session', result.sessionToken, {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
         maxAge: Number(process.env.SESSION_TTL_SECONDS ?? 604800) * 1000,
         path: '/',
       });
       response.redirect(`${process.env.WEB_URL}${result.nextPath}`);
     } catch (error) {
       logger.error('Meta OAuth callback error', error, { context: 'AuthController' });
-      response.clearCookie('oauth_state', { path: '/v1/auth/meta/callback' });
+      response.clearCookie('oauth_state', {
+        path: '/v1/auth/meta/callback',
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+      });
       const failure = this.oauthFailure(error);
       const query = new URLSearchParams({ error: failure.code });
       if (failure.missingPermissions.length)
@@ -85,7 +93,11 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ) {
     await this.auth.logout(request.cookies?.session);
-    response.clearCookie('session', { path: '/' });
+    response.clearCookie('session', {
+      path: '/',
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+    });
     return { ok: true };
   }
   @UseGuards(AuthGuard) @Get('me') me(@Req() request: AuthRequest) {
@@ -116,7 +128,7 @@ export class AuthController {
     response.cookie('oauth_state', state, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
       maxAge: 600000,
       path: '/v1/auth/meta/callback',
     });
