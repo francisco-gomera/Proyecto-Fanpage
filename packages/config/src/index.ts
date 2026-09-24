@@ -33,17 +33,17 @@ const bool = z
   .transform((value) => value === 'true');
 export const serverEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  WEB_URL: z.string().url(),
-  API_URL: z.string().url(),
+  WEB_URL: z.string().url().default('http://localhost:3000'),
+  API_URL: z.string().url().default('http://localhost:4000'),
   DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
-  SESSION_SECRET: z.string().min(32),
+  SESSION_SECRET: z.string().min(32).default('00000000000000000000000000000000'),
   SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(604800),
-  META_APP_ID: z.string().min(1),
-  META_APP_SECRET: z.string().min(1),
-  META_LOGIN_CONFIGURATION_ID: z.string().min(1),
-  META_GRAPH_API_VERSION: z.string().regex(/^v\d+\.\d+$/),
-  META_REDIRECT_URI: z.string().url(),
+  META_APP_ID: z.string().min(1).default('none'),
+  META_APP_SECRET: z.string().min(1).default('none'),
+  META_LOGIN_CONFIGURATION_ID: z.string().min(1).default('none'),
+  META_GRAPH_API_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v26.0'),
+  META_REDIRECT_URI: z.string().url().default('http://localhost:4000/v1/auth/meta/callback'),
   TOKEN_ENCRYPTION_KEY_V1: z.string().min(43),
   TOKEN_ENCRYPTION_ACTIVE_VERSION: z.coerce.number().int().positive().default(1),
   OBJECT_STORAGE_PROVIDER: z.enum(['s3', 'r2']).default('s3'),
@@ -60,7 +60,7 @@ export const serverEnvSchema = z.object({
   MEDIA_MAX_VIDEO_BYTES: z.coerce
     .number()
     .positive()
-    .default(1024 * 1024 * 1024),
+    .default(50 * 1024 * 1024),
   MIN_SCHEDULE_LEAD_SECONDS: z.coerce.number().nonnegative().default(60),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   SENTRY_DSN: z.string().optional(),
