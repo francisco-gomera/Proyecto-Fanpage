@@ -6,6 +6,7 @@ coverage
 .env
 .env.local
 .env.render
+.env.worker
 .env.*.local
 *.log
 packages/database/generated
