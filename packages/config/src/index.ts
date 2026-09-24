@@ -42,7 +42,10 @@ export const serverEnvSchema = z.object({
   META_APP_ID: z.string().min(1).default('none'),
   META_APP_SECRET: z.string().min(1).default('none'),
   META_LOGIN_CONFIGURATION_ID: z.string().min(1).default('none'),
-  META_GRAPH_API_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v26.0'),
+  META_GRAPH_API_VERSION: z
+    .string()
+    .regex(/^v\d+\.\d+$/)
+    .default('v26.0'),
   META_REDIRECT_URI: z.string().url().default('http://localhost:4000/v1/auth/meta/callback'),
   TOKEN_ENCRYPTION_KEY_V1: z.string().min(43),
   TOKEN_ENCRYPTION_ACTIVE_VERSION: z.coerce.number().int().positive().default(1),
