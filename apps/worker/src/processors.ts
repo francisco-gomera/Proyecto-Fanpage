@@ -1,3 +1,26 @@
+function shouldRetryPublish(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+
+  if ('retryable' in error && (error as any).retryable === true) {
+    return true;
+  }
+
+  if ('isTransient' in error && (error as any).isTransient === true) {
+    return true;
+  }
+
+  if (
+    'category' in error &&
+    ['TRANSIENT', 'RATE_LIMIT'].includes(String((error as any).category))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 import { logger } from '@fanpage/logger';
 import { PrismaClient, type AttemptStep } from '@fanpage/database';
 import { Queue, type Job } from 'bullmq';
@@ -68,6 +91,80 @@ export class Processors {
       return;
     }
 
+    // GATING DEFENSE 1: Check media readiness BEFORE attempting or locking
+    if (post.mediaAsset) {
+      if (post.mediaAsset.status === 'UPLOADED' || post.mediaAsset.status === 'PROCESSING') {
+        await this.db.scheduledPost.updateMany({
+          where: {
+            id: post.id,
+            revision: post.revision,
+            facebookObjectId: null,
+            status: { in: ['SCHEDULED', 'QUEUED', 'PUBLISH_FAILED'] },
+          },
+          data: {
+            status: 'WAITING_MEDIA',
+            lastErrorCode: null,
+            lastErrorMessage: null,
+          },
+        });
+
+        log.warn('Publish job skipped: media not ready', {
+          postId: post.id,
+          revision: post.revision,
+          mediaAssetId: post.mediaAssetId,
+          mediaStatus: post.mediaAsset.status,
+        });
+
+        return; // No throw, no PublicationAttempt, no retry
+      }
+
+      if (post.mediaAsset.status === 'FAILED') {
+        await this.db.scheduledPost.updateMany({
+          where: {
+            id: post.id,
+            revision: post.revision,
+            facebookObjectId: null,
+            status: { in: ['SCHEDULED', 'QUEUED', 'WAITING_MEDIA', 'PUBLISH_FAILED'] },
+          },
+          data: {
+            status: 'PUBLISH_FAILED',
+            lastErrorCode: 'MEDIA_PROCESSING_FAILED',
+            lastErrorMessage: 'El procesamiento del archivo multimedia falló.',
+          },
+        });
+
+        log.error('Publish job failed: media processing failed', undefined, {
+          postId: post.id,
+          revision: post.revision,
+          mediaAssetId: post.mediaAssetId,
+        });
+
+        return; // No throw, no BullMQ retry
+      }
+    }
+
+    // GATING DEFENSE 2: Check Page status
+    if (
+      post.facebookPage.selectionStatus !== 'SELECTED' ||
+      post.facebookPage.accessStatus !== 'ACTIVE'
+    ) {
+      await this.db.scheduledPost.updateMany({
+        where: {
+          id: post.id,
+          revision: post.revision,
+          facebookObjectId: null,
+          status: { in: ['SCHEDULED', 'QUEUED', 'WAITING_MEDIA', 'PUBLISH_FAILED'] },
+        },
+        data: {
+          status: 'PUBLISH_FAILED',
+          lastErrorCode: 'PAGE_NOT_PUBLISHABLE',
+          lastErrorMessage: 'La Page ya no está seleccionada o perdió el acceso de Meta.',
+        },
+      });
+      return;
+    }
+
+    // Compare-and-Swap to PUBLISHING
     const locked = await this.db.scheduledPost.updateMany({
       where: {
         id: post.id,
@@ -81,29 +178,6 @@ export class Processors {
 
     const a = await this.attempt(post.id, 'PUBLISH_MEDIA');
     try {
-      if (
-        post.facebookPage.selectionStatus !== 'SELECTED' ||
-        post.facebookPage.accessStatus !== 'ACTIVE'
-      ) {
-        throw Object.assign(
-          new Error('La Page ya no está seleccionada o perdió el acceso de Meta.'),
-          { code: 'PAGE_NOT_PUBLISHABLE', retryable: false },
-        );
-      }
-
-      if (post.mediaAsset.status === 'PROCESSING' || post.mediaAsset.status === 'UPLOADED') {
-        throw Object.assign(
-          new Error('El archivo multimedia está aún en procesamiento por el Media Worker.'),
-          { code: 'MEDIA_PROCESSING_IN_PROGRESS', retryable: true },
-        );
-      }
-      if (post.mediaAsset.status === 'FAILED') {
-        throw Object.assign(new Error('El procesamiento del archivo multimedia falló.'), {
-          code: 'MEDIA_PROCESSING_FAILED',
-          retryable: false,
-        });
-      }
-
       const token = this.vault.decrypt({
         ciphertext: post.facebookPage.pageTokenCiphertext,
         iv: post.facebookPage.pageTokenIv,
@@ -181,7 +255,12 @@ export class Processors {
       }
 
       await this.failed(post.id, a.id, 'PUBLISH_FAILED', error);
-      throw error;
+
+      if (shouldRetryPublish(error)) {
+        throw error;
+      }
+
+      return;
     }
   }
 

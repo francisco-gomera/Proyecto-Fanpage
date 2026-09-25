@@ -17,6 +17,7 @@ export type ProcessMediaJobV1 = {
 export const postStatuses = [
   'DRAFT',
   'SCHEDULED',
+  'WAITING_MEDIA',
   'QUEUED',
   'PUBLISHING',
   'PUBLISH_UNKNOWN',
@@ -272,4 +273,11 @@ export const jobIds = {
   publish: (postId: string, revision: number) => `publish-${postId}-${revision}`,
   process: (postId: string, revision: number) => `process-${postId}-${revision}`,
   comment: (postId: string, revision: number) => `comment-${postId}-${revision}`,
+};
+
+export const outboxKeys = {
+  publish: (postId: string, revision: number) => `post-publish:${postId}:rev:${revision}`,
+  comment: (postId: string, revision: number) => `post-comment:${postId}:rev:${revision}`,
+  cancel: (postId: string, revision: number) => `post-cancel:${postId}:rev:${revision}`,
+  mediaProcess: (mediaAssetId: string) => `media-process:${mediaAssetId}`,
 };

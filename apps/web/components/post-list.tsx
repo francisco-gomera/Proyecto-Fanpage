@@ -22,6 +22,7 @@ const label: Record<string, string> = {
   COMMENT_PENDING: 'Post publicado · comentario pendiente',
   COMPLETED: 'Completado',
   SCHEDULED: 'Programado',
+  WAITING_MEDIA: 'Preparando archivo...',
   QUEUED: 'En cola',
   PROCESSING_MEDIA: 'Procesando video',
   CANCELLED: 'Cancelada / Ignorada',

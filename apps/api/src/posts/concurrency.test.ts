@@ -13,10 +13,12 @@ function setup(status = 'QUEUED', revision = 2) {
     facebookCommentId: null,
     firstComment: null,
     mediaAssetId: 'm1',
-    scheduledFor: new Date('2026-09-23T12:00:00Z'),
+    scheduledFor: new Date('2026-10-01T12:00:00Z'),
   };
 
-  const db = {
+  const db: any = {
+    $transaction: vi.fn().mockImplementation((fn: any) => fn(db)),
+    $queryRaw: vi.fn().mockResolvedValue([{ id: 'm1', workspaceId: 'w1', status: 'VALIDATED' }]),
     scheduledPost: {
       findFirst: vi.fn().mockResolvedValue(post),
       findMany: vi.fn().mockResolvedValue([post]),
@@ -38,6 +40,11 @@ function setup(status = 'QUEUED', revision = 2) {
         .mockResolvedValue({ id: 'page1', selectionStatus: 'SELECTED', accessStatus: 'ACTIVE' }),
     },
     auditEvent: { create: vi.fn().mockResolvedValue({}) },
+    outboxEvent: {
+      findUnique: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: 'out-1' }),
+      update: vi.fn().mockResolvedValue({ id: 'out-1' }),
+    },
   };
 
   const scheduling = {
@@ -72,7 +79,9 @@ describe('Compare-and-swap and race condition prevention (P0.7)', () => {
         id: 'p1',
         workspaceId: 'w1',
         revision: 2,
-        status: { in: ['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISH_FAILED', 'COMMENT_FAILED'] },
+        status: {
+          in: ['DRAFT', 'SCHEDULED', 'QUEUED', 'WAITING_MEDIA', 'PUBLISH_FAILED', 'COMMENT_FAILED'],
+        },
         facebookObjectId: null,
       }),
       data: expect.objectContaining({
@@ -96,7 +105,9 @@ describe('Compare-and-swap and race condition prevention (P0.7)', () => {
       where: expect.objectContaining({
         id: 'p1',
         revision: 2,
-        status: { in: ['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISH_FAILED', 'COMMENT_FAILED'] },
+        status: {
+          in: ['DRAFT', 'SCHEDULED', 'QUEUED', 'WAITING_MEDIA', 'PUBLISH_FAILED', 'COMMENT_FAILED'],
+        },
       }),
       data: expect.objectContaining({
         status: 'CANCELLED',
@@ -112,7 +123,7 @@ describe('Compare-and-swap and race condition prevention (P0.7)', () => {
     const { service, db, scheduling } = setup('SCHEDULED', 2);
     db.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
 
-    await expect(service.schedule('u1', 'w1', 'p1', '2026-09-24T12:00:00Z')).rejects.toThrow(
+    await expect(service.schedule('u1', 'w1', 'p1', '2026-10-01T12:00:00Z')).rejects.toThrow(
       ConflictException,
     );
     expect(scheduling.enqueue).not.toHaveBeenCalled();

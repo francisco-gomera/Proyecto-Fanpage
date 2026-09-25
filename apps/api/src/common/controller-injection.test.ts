@@ -41,8 +41,12 @@ const database = {
   },
   auditEvent: { create: vi.fn().mockResolvedValue({ id: 'audit' }) },
   outboxEvent: {
+    findUnique: vi.fn().mockResolvedValue(null),
     create: vi.fn().mockImplementation(({ data }) => Promise.resolve({ ...data, id: 'outbox-1' })),
   },
+  $queryRaw: vi
+    .fn()
+    .mockResolvedValue([{ id: 'test-media', workspaceId: 'test-workspace', status: 'VALIDATED' }]),
   $transaction: vi.fn().mockImplementation((operations) => {
     if (typeof operations === 'function') {
       return operations(database);
@@ -130,7 +134,7 @@ describe('controller dependency injection over HTTP', () => {
         }),
       }),
     );
-    expect(scheduling.enqueue).toHaveBeenCalledTimes(2);
+    expect(database.outboxEvent.create).toHaveBeenCalledTimes(2);
   });
 
   it('injects the media service and forwards workspace ownership', async () => {

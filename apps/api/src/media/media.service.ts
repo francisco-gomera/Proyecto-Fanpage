@@ -19,6 +19,8 @@ import {
   type ProcessMediaJobV1,
 } from '@fanpage/contracts';
 import { PrismaService } from '../common/prisma.service';
+import { releasePostsForValidatedMedia, ensureOutboxEvent } from '@fanpage/database';
+import { outboxKeys } from '@fanpage/contracts';
 import { OBJECT_STORAGE, type ObjectStoragePort } from '../storage/object-storage.port';
 
 @Injectable()
@@ -119,20 +121,24 @@ export class MediaService implements OnModuleDestroy {
     }
 
     if (media.type === 'IMAGE') {
-      // Images can be marked VALIDATED directly after verifying head in R2
-      const updated = await this.prisma.mediaAsset.update({
-        where: { id },
-        data: {
-          status: 'VALIDATED',
-          processingStatus: 'COMPLETED',
-          processedStorageKey: checkKey,
-          checksum: head.checksum,
-        },
+      // Images marked VALIDATED and release any waiting posts atomically in same transaction
+      const updated = await this.prisma.$transaction(async (tx) => {
+        const asset = await tx.mediaAsset.update({
+          where: { id },
+          data: {
+            status: 'VALIDATED',
+            processingStatus: 'COMPLETED',
+            processedStorageKey: checkKey,
+            checksum: head.checksum,
+          },
+        });
+        await releasePostsForValidatedMedia(tx, id);
+        return asset;
       });
       return this.safe(updated);
     }
 
-    // Videos: move to UPLOADED status and delegate atomically via Transactional Outbox (Fase 5)
+    // Videos: move to UPLOADED status and delegate solely via Transactional Outbox
     const updated = await this.prisma.$transaction(async (tx) => {
       const asset = await tx.mediaAsset.update({
         where: { id },
@@ -143,37 +149,22 @@ export class MediaService implements OnModuleDestroy {
         },
       });
 
-      if (this.outbox) {
-        await this.outbox.createEvent(tx, {
-          eventType: 'MEDIA_PROCESS',
-          aggregateType: 'MediaAsset',
-          aggregateId: id,
-          payload: {
-            mediaAssetId: id,
-            workspaceId,
-          },
-        });
-      }
+      await ensureOutboxEvent(tx, {
+        dedupeKey: outboxKeys.mediaProcess(id),
+        eventType: 'MEDIA_PROCESS',
+        aggregateType: 'MediaAsset',
+        aggregateId: id,
+        payload: {
+          mediaAssetId: id,
+          workspaceId,
+        },
+        scheduledFor: new Date(),
+      });
 
       return asset;
     });
 
     this.outbox?.notifyRelay();
-    await this.mediaQueue
-      .add(
-        'process-media',
-        { version: 1, mediaAssetId: id, workspaceId },
-        {
-          jobId: `media-${id}`,
-          priority: 2,
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 5000 },
-          removeOnComplete: { age: 86400, count: 1000 },
-          removeOnFail: { age: 86400, count: 1000 },
-        },
-      )
-      .catch(() => {});
-
     return this.safe(updated);
   }
 

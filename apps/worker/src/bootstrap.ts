@@ -12,11 +12,11 @@ setGlobalDispatcher(
 import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');
 import { parseServerEnv } from '@fanpage/config';
-import { PrismaClient } from '@fanpage/database';
+import { PrismaClient, ensureOutboxEvent } from '@fanpage/database';
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import type { PublishMediaJobV1, ProcessMediaJobV1 } from '@fanpage/contracts';
-import { jobIds } from '@fanpage/contracts';
+import { jobIds, outboxKeys } from '@fanpage/contracts';
 import { Processors } from './processors';
 import { MediaProcessor } from './media-processor';
 import { WorkerStorage } from './storage';
@@ -50,7 +50,7 @@ async function bootstrap() {
         },
       );
     },
-    { connection, concurrency: 3 },
+    { connection, concurrency: Number(process.env.MEDIA_WORKER_CONCURRENCY ?? 3) },
   );
 
   const worker = new Worker<PublishMediaJobV1>(
@@ -82,8 +82,9 @@ async function bootstrap() {
         },
       );
     },
-    { connection, concurrency: 15 },
+    { connection, concurrency: Number(process.env.PUBLISH_WORKER_CONCURRENCY ?? 15) },
   );
+  const maintenanceIntervalMs = Number(process.env.MAINTENANCE_INTERVAL_MS ?? 300000);
   const maintenance = new Queue('maintenance', { connection });
   const maintenanceWorker = new Worker(
     'maintenance',
@@ -91,38 +92,91 @@ async function bootstrap() {
       if (job.name !== 'reconcile-scheduled-posts') return;
       const now = new Date();
 
-      // 1. Reconcile overdue SCHEDULED or QUEUED posts
-      // Increment revision atomically to ensure BullMQ gets a fresh unique job ID
-      // and workers automatically ignore any stale previous job
+      // 1. Repair overdue SCHEDULED or QUEUED posts without blindly incrementing revision
       const overdue = await db.scheduledPost.findMany({
-        where: { status: { in: ['SCHEDULED', 'QUEUED'] }, scheduledFor: { lte: now } },
-        select: { id: true, revision: true },
+        where: {
+          status: { in: ['SCHEDULED', 'QUEUED'] },
+          scheduledFor: { lte: now },
+          facebookObjectId: null,
+        },
+        include: { mediaAsset: true },
       });
+
       for (const post of overdue) {
-        const updated = await db.scheduledPost.updateMany({
-          where: { id: post.id, revision: post.revision, status: { in: ['SCHEDULED', 'QUEUED'] } },
-          data: { revision: { increment: 1 } },
-        });
-        if (updated.count === 1) {
-          const newRevision = post.revision + 1;
-          const oldJob = await queue.getJob(jobIds.publish(post.id, post.revision));
-          if (oldJob) await oldJob.remove().catch(() => {});
-          await queue.add(
-            'publish-media',
-            { version: 1, postId: post.id, revision: newRevision },
-            {
-              jobId: jobIds.publish(post.id, newRevision),
-              priority: 1,
-              attempts: 3,
-              backoff: { type: 'exponential', delay: 8000 },
-              removeOnComplete: { age: 86400, count: 1000 },
-              removeOnFail: { age: 86400, count: 1000 },
+        if (!post.mediaAsset || post.mediaAsset.status === 'VALIDATED') {
+          // Media is ready: atomically set QUEUED and ensure outbox event exists for current revision
+          await db.$transaction(async (tx) => {
+            await tx.scheduledPost.updateMany({
+              where: {
+                id: post.id,
+                revision: post.revision,
+                status: 'SCHEDULED',
+                facebookObjectId: null,
+              },
+              data: { status: 'QUEUED' },
+            });
+
+            await ensureOutboxEvent(tx, {
+              dedupeKey: outboxKeys.publish(post.id, post.revision),
+              eventType: 'POST_PUBLISH',
+              aggregateType: 'ScheduledPost',
+              aggregateId: post.id,
+              payload: {
+                postId: post.id,
+                revision: post.revision,
+                scheduledFor: null,
+              },
+              scheduledFor: now,
+            });
+          });
+        } else if (
+          post.mediaAsset.status === 'UPLOADED' ||
+          post.mediaAsset.status === 'PROCESSING'
+        ) {
+          // Media is still preparing: move to WAITING_MEDIA without bumping revision or creating Redis jobs
+          await db.scheduledPost.updateMany({
+            where: {
+              id: post.id,
+              revision: post.revision,
+              status: { in: ['SCHEDULED', 'QUEUED'] },
+              facebookObjectId: null,
             },
-          );
+            data: { status: 'WAITING_MEDIA' },
+          });
+        } else if (post.mediaAsset.status === 'FAILED') {
+          // Media failed: mark PUBLISH_FAILED without retry
+          await db.scheduledPost.updateMany({
+            where: {
+              id: post.id,
+              revision: post.revision,
+              status: { in: ['SCHEDULED', 'QUEUED', 'WAITING_MEDIA'] },
+              facebookObjectId: null,
+            },
+            data: {
+              status: 'PUBLISH_FAILED',
+              lastErrorCode: 'MEDIA_PROCESSING_FAILED',
+              lastErrorMessage: 'El procesamiento del archivo multimedia falló.',
+            },
+          });
         }
       }
 
-      // 2. Reconcile posts in PUBLISH_UNKNOWN via Facebook Graph API
+      // 2. Recover failed outbox events for posts that are still in QUEUED or SCHEDULED
+      await db.$executeRaw`
+        UPDATE "OutboxEvent" o
+        SET "status" = 'PENDING',
+            "attempts" = 0,
+            "lastError" = NULL,
+            "scheduledFor" = NOW()
+        FROM "ScheduledPost" p
+        WHERE o."aggregateId" = p."id"
+          AND o."eventType" = 'POST_PUBLISH'
+          AND o."status" = 'FAILED'
+          AND p."status" IN ('QUEUED', 'SCHEDULED')
+          AND p."facebookObjectId" IS NULL
+      `;
+
+      // 3. Reconcile posts in PUBLISH_UNKNOWN via Facebook Graph API
       const unknownPosts = await db.scheduledPost.findMany({
         where: { status: 'PUBLISH_UNKNOWN' },
         select: { id: true, revision: true },
@@ -131,7 +185,7 @@ async function bootstrap() {
         await processors.reconcilePost(post.id, post.revision);
       }
 
-      // 3. Auto-heal stuck PROCESSING_MEDIA posts (no update in last 60 seconds)
+      // 4. Auto-heal stuck PROCESSING_MEDIA posts (no update in last 60 seconds)
       const stuckProcessing = await db.scheduledPost.findMany({
         where: {
           status: 'PROCESSING_MEDIA',
@@ -160,7 +214,7 @@ async function bootstrap() {
         );
       }
 
-      // 4. Auto-heal temporary network/transient failures in PUBLISH_FAILED (created within last 2 hours)
+      // 5. Auto-heal temporary network/transient failures in PUBLISH_FAILED (created within last 2 hours)
       const transientFailed = await db.scheduledPost.findMany({
         where: {
           status: 'PUBLISH_FAILED',
@@ -180,37 +234,37 @@ async function bootstrap() {
             ],
           },
         },
-        select: { id: true, revision: true },
+        include: { mediaAsset: true },
       });
       for (const post of transientFailed) {
-        const updated = await db.scheduledPost.updateMany({
-          where: { id: post.id, revision: post.revision, status: 'PUBLISH_FAILED' },
-          data: {
-            status: 'QUEUED',
-            revision: { increment: 1 },
-            lastErrorMessage: 'Auto-recuperando publicación por fallo transitorio...',
-          },
-        });
-        if (updated.count === 1) {
-          const newRevision = post.revision + 1;
-          const oldJob = await queue.getJob(jobIds.publish(post.id, post.revision));
-          if (oldJob) await oldJob.remove().catch(() => {});
-          await queue.add(
-            'publish-media',
-            { version: 1, postId: post.id, revision: newRevision },
-            {
-              jobId: jobIds.publish(post.id, newRevision),
-              priority: 1,
-              attempts: 3,
-              backoff: { type: 'exponential', delay: 8000 },
-              removeOnComplete: { age: 86400, count: 1000 },
-              removeOnFail: { age: 86400, count: 1000 },
+        if (!post.mediaAsset || post.mediaAsset.status === 'VALIDATED') {
+          const updated = await db.scheduledPost.updateMany({
+            where: { id: post.id, revision: post.revision, status: 'PUBLISH_FAILED' },
+            data: {
+              status: 'QUEUED',
+              revision: { increment: 1 },
+              lastErrorMessage: 'Auto-recuperando publicación por fallo transitorio...',
             },
-          );
+          });
+          if (updated.count === 1) {
+            const newRevision = post.revision + 1;
+            await ensureOutboxEvent(db, {
+              dedupeKey: outboxKeys.publish(post.id, newRevision),
+              eventType: 'POST_PUBLISH',
+              aggregateType: 'ScheduledPost',
+              aggregateId: post.id,
+              payload: {
+                postId: post.id,
+                revision: newRevision,
+                scheduledFor: null,
+              },
+              scheduledFor: now,
+            });
+          }
         }
       }
 
-      // 5. Auto-heal stuck or failed comments
+      // 6. Auto-heal stuck or failed comments
       const stuckComments = await db.scheduledPost.findMany({
         where: {
           status: { in: ['COMMENT_PENDING', 'COMMENT_FAILED'] },
@@ -244,8 +298,8 @@ async function bootstrap() {
     { connection },
   );
   await maintenance.upsertJobScheduler(
-    'reconcile-every-minute',
-    { every: 60000 },
+    'reconcile-periodic',
+    { every: maintenanceIntervalMs },
     { name: 'reconcile-scheduled-posts', data: { version: 1 } },
   );
   worker.on('failed', (job, error) => {

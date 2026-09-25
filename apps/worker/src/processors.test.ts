@@ -192,3 +192,101 @@ describe('ambiguous write handling and reconciliation (P0.5 & P0.6)', () => {
     expect(queue.add).not.toHaveBeenCalled();
   });
 });
+
+describe('Media publication gating and retry classification (Phase 5 & 10)', () => {
+  it('skips publication and updates post to WAITING_MEDIA without throwing when media is PROCESSING or UPLOADED', async () => {
+    const { worker, db, publisher, queue, job } = setup('QUEUED', 3, {
+      mediaAsset: {
+        type: 'VIDEO',
+        status: 'PROCESSING',
+        storageKey: 'raw.mp4',
+      },
+    });
+
+    await expect(worker.publish(job)).resolves.not.toThrow();
+
+    // Must update status to WAITING_MEDIA
+    expect(db.scheduledPost.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        id: 'p1',
+        revision: 3,
+        status: { in: ['SCHEDULED', 'QUEUED', 'PUBLISH_FAILED'] },
+      }),
+      data: expect.objectContaining({
+        status: 'WAITING_MEDIA',
+      }),
+    });
+
+    // Must NOT call Meta publisher or create PublicationAttempt
+    expect(publisher.publishPhoto).not.toHaveBeenCalled();
+    expect(publisher.publishVideo).not.toHaveBeenCalled();
+    expect(db.publicationAttempt.create).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('marks post as PUBLISH_FAILED without throwing when media is FAILED', async () => {
+    const { worker, db, publisher, job } = setup('QUEUED', 3, {
+      mediaAsset: {
+        type: 'VIDEO',
+        status: 'FAILED',
+        storageKey: 'raw.mp4',
+      },
+    });
+
+    await expect(worker.publish(job)).resolves.not.toThrow();
+
+    // Must mark post as PUBLISH_FAILED
+    expect(db.scheduledPost.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        id: 'p1',
+        revision: 3,
+        status: { in: ['SCHEDULED', 'QUEUED', 'WAITING_MEDIA', 'PUBLISH_FAILED'] },
+      }),
+      data: expect.objectContaining({
+        status: 'PUBLISH_FAILED',
+        lastErrorCode: 'MEDIA_PROCESSING_FAILED',
+      }),
+    });
+
+    // Must NOT call Meta or create PublicationAttempt
+    expect(publisher.publishPhoto).not.toHaveBeenCalled();
+    expect(publisher.publishVideo).not.toHaveBeenCalled();
+    expect(db.publicationAttempt.create).not.toHaveBeenCalled();
+  });
+
+  it('does not re-throw non-retryable Meta errors to BullMQ', async () => {
+    const { worker, publisher, job } = setup('QUEUED', 3, {
+      mediaAsset: {
+        type: 'IMAGE',
+        status: 'VALIDATED',
+        storageKey: 'raw.jpg',
+      },
+    });
+
+    // Simulate non-retryable Meta validation error
+    publisher.publishPhoto.mockRejectedValue(
+      Object.assign(new Error('Invalid image aspect ratio'), { retryable: false }),
+    );
+
+    // Must resolve cleanly without throwing to BullMQ
+    await expect(worker.publish(job)).resolves.not.toThrow();
+  });
+
+  it('re-throws retryable rate-limit or transient Meta errors to BullMQ', async () => {
+    const { worker, publisher, job } = setup('QUEUED', 3, {
+      mediaAsset: {
+        type: 'IMAGE',
+        status: 'VALIDATED',
+        storageKey: 'raw.jpg',
+      },
+    });
+
+    // Simulate retryable rate limit error
+    publisher.publishPhoto.mockRejectedValue(
+      Object.assign(new Error('Rate limit reached'), { retryable: true, category: 'RATE_LIMIT' }),
+    );
+
+    // Must re-throw to trigger BullMQ backoff retry
+    await expect(worker.publish(job)).rejects.toThrow('Rate limit reached');
+  });
+});

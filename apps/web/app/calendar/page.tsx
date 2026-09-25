@@ -103,7 +103,14 @@ type CalendarPost = {
 
 function getPostCategory(status: string): PostCategory {
   if (
-    ['SCHEDULED', 'QUEUED', 'PUBLISHING', 'PUBLISH_UNKNOWN', 'PROCESSING_MEDIA'].includes(status)
+    [
+      'SCHEDULED',
+      'QUEUED',
+      'WAITING_MEDIA',
+      'PUBLISHING',
+      'PUBLISH_UNKNOWN',
+      'PROCESSING_MEDIA',
+    ].includes(status)
   ) {
     return 'scheduled';
   }

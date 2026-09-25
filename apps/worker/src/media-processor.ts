@@ -1,3 +1,14 @@
+function isRetryableMediaError(err: any): boolean {
+  if (!err) return false;
+  const msg = (err.message || '').toLowerCase();
+  const code = (err.code || '').toUpperCase();
+  if (['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND'].includes(code)) return true;
+  if (msg.includes('network') || msg.includes('timeout') || msg.includes('socket')) return true;
+  if (msg.includes('500') || msg.includes('502') || msg.includes('503') || msg.includes('504'))
+    return true;
+  return false;
+}
+import { releasePostsForValidatedMedia } from '@fanpage/database';
 import { logger } from '@fanpage/logger';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,31 +56,34 @@ export class MediaProcessor {
     if (locked.count !== 1) return;
 
     if (media.type === 'VIDEO') {
-      await this.processVideo(media.id, workspaceId, media.rawStorageKey ?? media.storageKey);
+      await this.processVideo(media.id, workspaceId, media.rawStorageKey ?? media.storageKey, job);
     } else {
-      await this.processImage(media.id, workspaceId, media.rawStorageKey ?? media.storageKey);
+      await this.processImage(media.id, workspaceId, media.rawStorageKey ?? media.storageKey, job);
     }
   }
 
-  private async processImage(id: string, workspaceId: string, rawKey: string) {
-    try {
-      const exists = await this.storage.exists(rawKey);
-      if (!exists) {
-        throw new Error('El archivo de imagen no se encuentra en almacenamiento.');
-      }
+  private async handleProcessingFailure(id: string, err: any, job?: Job<ProcessMediaJobV1>) {
+    log.error(`Failed processing media`, err, { mediaAssetId: id });
+    const maxAttempts = Number(job?.opts?.attempts ?? 1);
+    const attemptsMade = Number(job?.attemptsMade ?? 0);
+    const willRetry = isRetryableMediaError(err) && attemptsMade + 1 < maxAttempts;
 
+    if (willRetry) {
+      // Re-queue in UPLOADED status so the next attempt can acquire CAS lock
       await this.db.mediaAsset.update({
         where: { id },
         data: {
-          status: 'VALIDATED',
-          processingStatus: 'COMPLETED',
-          processedStorageKey: rawKey,
-          storageKey: rawKey,
-          processingError: null,
+          status: 'UPLOADED',
+          processingStatus: 'QUEUED',
+          processingError: err.message,
         },
       });
-    } catch (err: any) {
-      await this.db.mediaAsset.update({
+      throw err;
+    }
+
+    // Terminal failure: mark FAILED and fail any waiting posts atomically
+    await this.db.$transaction(async (tx) => {
+      await tx.mediaAsset.update({
         where: { id },
         data: {
           status: 'FAILED',
@@ -77,11 +91,60 @@ export class MediaProcessor {
           processingError: err.message,
         },
       });
-      throw err;
+
+      await tx.scheduledPost.updateMany({
+        where: {
+          mediaAssetId: id,
+          facebookObjectId: null,
+          status: { in: ['WAITING_MEDIA', 'SCHEDULED', 'QUEUED'] },
+        },
+        data: {
+          status: 'PUBLISH_FAILED',
+          lastErrorCode: 'MEDIA_PROCESSING_FAILED',
+          lastErrorMessage: 'No fue posible preparar el archivo multimedia para publicar.',
+        },
+      });
+    });
+
+    throw err;
+  }
+
+  private async processImage(
+    id: string,
+    workspaceId: string,
+    rawKey: string,
+    job?: Job<ProcessMediaJobV1>,
+  ) {
+    try {
+      const exists = await this.storage.exists(rawKey);
+      if (!exists) {
+        throw new Error('El archivo de imagen no se encuentra en almacenamiento.');
+      }
+
+      await this.db.$transaction(async (tx) => {
+        await tx.mediaAsset.update({
+          where: { id },
+          data: {
+            status: 'VALIDATED',
+            processingStatus: 'COMPLETED',
+            processedStorageKey: rawKey,
+            storageKey: rawKey,
+            processingError: null,
+          },
+        });
+        await releasePostsForValidatedMedia(tx, id);
+      });
+    } catch (err: any) {
+      await this.handleProcessingFailure(id, err, job);
     }
   }
 
-  private async processVideo(id: string, workspaceId: string, rawKey: string) {
+  private async processVideo(
+    id: string,
+    workspaceId: string,
+    rawKey: string,
+    job?: Job<ProcessMediaJobV1>,
+  ) {
     const tmpDir = os.tmpdir();
     const inputPath = path.join(tmpDir, `raw_${id}.mp4`);
     const outputPath = path.join(tmpDir, `opt_${id}.mp4`);
@@ -116,36 +179,30 @@ export class MediaProcessor {
       // Upload optimized video to processedStorageKey, keeping rawStorageKey intact!
       await this.storage.uploadFromFile(processedKey, outputPath, 'video/mp4');
 
-      await this.db.mediaAsset.update({
-        where: { id },
-        data: {
-          status: 'VALIDATED',
-          processingStatus: 'COMPLETED',
-          rawStorageKey: rawKey,
-          processedStorageKey: processedKey,
-          thumbnailStorageKey: thumbKey,
-          storageKey: processedKey, // Legacy pointer points to processed video
-          sizeBytes: BigInt(stats.size),
-          mimeType: 'video/mp4',
-          durationMs: durationSec > 0 ? Math.round(durationSec * 1000) : null,
-          width: meta.width ?? null,
-          height: meta.height ?? null,
-          processingError: null,
-        },
+      await this.db.$transaction(async (tx) => {
+        await tx.mediaAsset.update({
+          where: { id },
+          data: {
+            status: 'VALIDATED',
+            processingStatus: 'COMPLETED',
+            rawStorageKey: rawKey,
+            processedStorageKey: processedKey,
+            thumbnailStorageKey: thumbKey,
+            storageKey: processedKey,
+            sizeBytes: BigInt(stats.size),
+            mimeType: 'video/mp4',
+            durationMs: durationSec > 0 ? Math.round(durationSec * 1000) : null,
+            width: meta.width ?? null,
+            height: meta.height ?? null,
+            processingError: null,
+          },
+        });
+        await releasePostsForValidatedMedia(tx, id);
       });
 
       log.info(`Video successfully processed and marked VALIDATED`, { mediaAssetId: id });
     } catch (err: any) {
-      log.error(`Failed processing media`, err, { mediaAssetId: id });
-      await this.db.mediaAsset.update({
-        where: { id },
-        data: {
-          status: 'FAILED',
-          processingStatus: 'FAILED',
-          processingError: err.message,
-        },
-      });
-      throw err;
+      await this.handleProcessingFailure(id, err, job);
     } finally {
       await fs.promises.unlink(inputPath).catch(() => {});
       await fs.promises.unlink(outputPath).catch(() => {});

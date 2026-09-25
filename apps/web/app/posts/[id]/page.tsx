@@ -270,8 +270,10 @@ export default function Detail() {
       {post && (
         <div className="composer">
           <section className="card">
-            <span className={`badge ${post.status.includes('FAILED') ? 'warn' : ''}`}>
-              {post.status}
+            <span
+              className={`badge ${post.status.includes('FAILED') ? 'warn' : post.status === 'WAITING_MEDIA' ? 'info' : ''}`}
+            >
+              {post.status === 'WAITING_MEDIA' ? 'Preparando archivo...' : post.status}
             </span>
 
             {post.previewUrl && (
@@ -349,7 +351,7 @@ export default function Detail() {
                   Reintentar comentario
                 </button>
               )}
-              {['DRAFT', 'SCHEDULED', 'QUEUED'].includes(post.status) && (
+              {['DRAFT', 'SCHEDULED', 'QUEUED', 'WAITING_MEDIA'].includes(post.status) && (
                 <button
                   className="btn danger"
                   onClick={() => {
@@ -435,7 +437,12 @@ export default function Detail() {
                       const isCurrent = rel.id === post.id;
                       const hasError = rel.status.includes('FAILED');
                       const isDone = rel.status === 'COMPLETED' || rel.status === 'PUBLISHED';
-                      const isSched = ['SCHEDULED', 'QUEUED', 'PUBLISHING'].includes(rel.status);
+                      const isSched = [
+                        'SCHEDULED',
+                        'QUEUED',
+                        'WAITING_MEDIA',
+                        'PUBLISHING',
+                      ].includes(rel.status);
 
                       return (
                         <div

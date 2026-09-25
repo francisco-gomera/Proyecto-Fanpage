@@ -19,10 +19,15 @@ describe('MediaProcessor pipeline (P0.8, P0.9, P0.10)', () => {
     };
 
     const db = {
+      $transaction: vi.fn().mockImplementation((fn: any) => fn(db)),
       mediaAsset: {
         findFirst: vi.fn().mockResolvedValue(media),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         update: vi.fn().mockResolvedValue({ ...media, status: 'VALIDATED' }),
+      },
+      scheduledPost: {
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
     };
 
@@ -107,10 +112,14 @@ describe('MediaProcessor pipeline (P0.8, P0.9, P0.10)', () => {
     };
 
     const db = {
+      $transaction: vi.fn().mockImplementation((fn: any) => fn(db)),
       mediaAsset: {
         findFirst: vi.fn().mockResolvedValue(media),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         update: vi.fn().mockResolvedValue({ ...media, status: 'FAILED' }),
+      },
+      scheduledPost: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
     };
 

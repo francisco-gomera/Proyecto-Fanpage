@@ -156,12 +156,6 @@ export class OutboxRelay {
         const payload = event.payload as PostPublishPayload;
         const scheduledFor = payload.scheduledFor ? new Date(payload.scheduledFor) : null;
         const delay = Math.max(0, (scheduledFor?.getTime() ?? Date.now()) - Date.now());
-        const existingJob = await this.publishingQueue.getJob(
-          jobIds.publish(payload.postId, payload.revision),
-        );
-        if (existingJob) {
-          await existingJob.remove().catch(() => {});
-        }
         await this.publishingQueue.add(
           'publish-media',
           { version: 1, postId: payload.postId, revision: payload.revision },
@@ -180,12 +174,6 @@ export class OutboxRelay {
 
       case 'POST_COMMENT': {
         const payload = event.payload as PostCommentPayload;
-        const existingJob = await this.publishingQueue.getJob(
-          jobIds.comment(payload.postId, payload.revision),
-        );
-        if (existingJob) {
-          await existingJob.remove().catch(() => {});
-        }
         await this.publishingQueue.add(
           'publish-first-comment',
           { version: 1, postId: payload.postId, revision: payload.revision },
@@ -212,10 +200,6 @@ export class OutboxRelay {
 
       case 'MEDIA_PROCESS': {
         const payload = event.payload as MediaProcessPayload;
-        const existingJob = await this.mediaQueue.getJob(jobIds.processMedia(payload.mediaAssetId));
-        if (existingJob) {
-          await existingJob.remove().catch(() => {});
-        }
         await this.mediaQueue.add(
           'process-media',
           { version: 1, mediaAssetId: payload.mediaAssetId, workspaceId: payload.workspaceId },
