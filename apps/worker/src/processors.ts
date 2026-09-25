@@ -22,10 +22,10 @@ function shouldRetryPublish(error: unknown): boolean {
 }
 
 import { logger } from '@fanpage/logger';
-import { PrismaClient, type AttemptStep } from '@fanpage/database';
+import { PrismaClient, type AttemptStep, ensureOutboxEvent } from '@fanpage/database';
 import { Queue, type Job } from 'bullmq';
 import type { PublishMediaJobV1 } from '@fanpage/contracts';
-import { jobIds } from '@fanpage/contracts';
+import { jobIds, outboxKeys } from '@fanpage/contracts';
 import { TokenVault } from '@fanpage/security';
 import {
   MetaFacebookPublisher,
@@ -505,22 +505,20 @@ export class Processors {
 
   private async afterPublished(postId: string, revision: number, comment: string | null) {
     if (comment?.trim()) {
-      await this.db.scheduledPost.update({
-        where: { id: postId },
-        data: { status: 'COMMENT_PENDING', lastErrorCode: null, lastErrorMessage: null },
+      await this.db.$transaction(async (tx) => {
+        await tx.scheduledPost.update({
+          where: { id: postId },
+          data: { status: 'COMMENT_PENDING', lastErrorCode: null, lastErrorMessage: null },
+        });
+        await ensureOutboxEvent(tx, {
+          dedupeKey: outboxKeys.comment(postId, revision),
+          eventType: 'POST_COMMENT',
+          aggregateType: 'ScheduledPost',
+          aggregateId: postId,
+          payload: { postId, revision },
+          scheduledFor: new Date(),
+        });
       });
-      await this.queue.add(
-        'publish-first-comment',
-        { version: 1, postId, revision },
-        {
-          jobId: jobIds.comment(postId, revision),
-          priority: 3,
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 5000 },
-          removeOnComplete: { age: 86400, count: 1000 },
-          removeOnFail: { age: 86400, count: 1000 },
-        },
-      );
     } else {
       await this.db.scheduledPost.update({
         where: { id: postId },
@@ -579,6 +577,7 @@ export class Processors {
           'PUBLISHING',
           'PUBLISH_UNKNOWN',
           'PROCESSING_MEDIA',
+          'WAITING_MEDIA',
         ].includes(p.status),
       );
       const hasFailed = media.posts.some((p) =>

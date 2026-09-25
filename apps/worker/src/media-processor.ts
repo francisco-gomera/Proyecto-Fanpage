@@ -1,3 +1,17 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { PrismaClient } from '@fanpage/database';
+import { releasePostsForValidatedMedia } from '@fanpage/database';
+import { logger } from '@fanpage/logger';
+import type { Job } from 'bullmq';
+import type { ProcessMediaJobV1 } from '@fanpage/contracts';
+import { WorkerStorage } from './storage';
+import { extractWebpThumbnail, optimizeVideo, validateAndExtractMetadata } from './video-optimizer';
+
+const log = logger.child({ context: 'MediaProcessor' });
+
 function isRetryableMediaError(err: any): boolean {
   if (!err) return false;
   const msg = (err.message || '').toLowerCase();
@@ -8,18 +22,6 @@ function isRetryableMediaError(err: any): boolean {
     return true;
   return false;
 }
-import { releasePostsForValidatedMedia } from '@fanpage/database';
-import { logger } from '@fanpage/logger';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import type { PrismaClient } from '@fanpage/database';
-import type { Job } from 'bullmq';
-import type { ProcessMediaJobV1 } from '@fanpage/contracts';
-import { WorkerStorage } from './storage';
-import { extractWebpThumbnail, optimizeVideo, validateAndExtractMetadata } from './video-optimizer';
-
-const log = logger.child({ context: 'MediaProcessor' });
 
 export class MediaProcessor {
   constructor(
@@ -40,15 +42,22 @@ export class MediaProcessor {
 
     if (!media || media.status === 'DELETED') return;
 
-    // CAS lock: only process if UPLOADED, PENDING_UPLOAD, or PROCESSING
+    const leaseId = randomUUID();
+    const now = new Date();
+    const leaseUntil = new Date(now.getTime() + 10 * 60_000); // 10 minutes lease
+
+    // CAS lock with lease: only acquire if UPLOADED or if PROCESSING with an expired lease
     const locked = await this.db.mediaAsset.updateMany({
       where: {
         id: media.id,
-        status: { in: ['UPLOADED', 'PENDING_UPLOAD', 'PROCESSING'] },
+        OR: [{ status: 'UPLOADED' }, { status: 'PROCESSING', processingLeaseUntil: { lt: now } }],
       },
       data: {
         status: 'PROCESSING',
         processingStatus: 'PROCESSING',
+        processingLeaseId: leaseId,
+        processingLeaseUntil: leaseUntil,
+        processingStartedAt: now,
         processingError: null,
       },
     });
@@ -56,25 +65,39 @@ export class MediaProcessor {
     if (locked.count !== 1) return;
 
     if (media.type === 'VIDEO') {
-      await this.processVideo(media.id, workspaceId, media.rawStorageKey ?? media.storageKey, job);
+      await this.processVideo(
+        media.id,
+        workspaceId,
+        media.rawStorageKey ?? media.storageKey,
+        leaseId,
+        job,
+      );
     } else {
-      await this.processImage(media.id, workspaceId, media.rawStorageKey ?? media.storageKey, job);
+      await this.processImage(
+        media.id,
+        workspaceId,
+        media.rawStorageKey ?? media.storageKey,
+        leaseId,
+        job,
+      );
     }
   }
 
   private async handleProcessingFailure(id: string, err: any, job?: Job<ProcessMediaJobV1>) {
-    log.error(`Failed processing media`, err, { mediaAssetId: id });
+    log.error('Failed processing media', err, { mediaAssetId: id });
     const maxAttempts = Number(job?.opts?.attempts ?? 1);
     const attemptsMade = Number(job?.attemptsMade ?? 0);
     const willRetry = isRetryableMediaError(err) && attemptsMade + 1 < maxAttempts;
 
     if (willRetry) {
-      // Re-queue in UPLOADED status so the next attempt can acquire CAS lock
+      // Re-queue in UPLOADED status so the next attempt can acquire CAS lock with a new lease
       await this.db.mediaAsset.update({
         where: { id },
         data: {
           status: 'UPLOADED',
           processingStatus: 'QUEUED',
+          processingLeaseId: null,
+          processingLeaseUntil: null,
           processingError: err.message,
         },
       });
@@ -88,6 +111,8 @@ export class MediaProcessor {
         data: {
           status: 'FAILED',
           processingStatus: 'FAILED',
+          processingLeaseId: null,
+          processingLeaseUntil: null,
           processingError: err.message,
         },
       });
@@ -106,13 +131,15 @@ export class MediaProcessor {
       });
     });
 
-    throw err;
+    // Clean return on terminal failure to avoid redundant BullMQ retry storm
+    return;
   }
 
   private async processImage(
     id: string,
     workspaceId: string,
     rawKey: string,
+    leaseId: string,
     job?: Job<ProcessMediaJobV1>,
   ) {
     try {
@@ -121,19 +148,35 @@ export class MediaProcessor {
         throw new Error('El archivo de imagen no se encuentra en almacenamiento.');
       }
 
-      await this.db.$transaction(async (tx) => {
-        await tx.mediaAsset.update({
-          where: { id },
+      const updated = await this.db.$transaction(async (tx) => {
+        const res = await tx.mediaAsset.updateMany({
+          where: {
+            id,
+            status: 'PROCESSING',
+            processingLeaseId: leaseId,
+          },
           data: {
             status: 'VALIDATED',
             processingStatus: 'COMPLETED',
             processedStorageKey: rawKey,
             storageKey: rawKey,
+            processingLeaseId: null,
+            processingLeaseUntil: null,
             processingError: null,
           },
         });
-        await releasePostsForValidatedMedia(tx, id);
+        if (res.count === 1) {
+          await releasePostsForValidatedMedia(tx, id);
+        }
+        return res;
       });
+
+      if (updated.count !== 1) {
+        log.warn('Discarding stale image processing attempt: lease expired or superseded', {
+          mediaAssetId: id,
+          leaseId,
+        });
+      }
     } catch (err: any) {
       await this.handleProcessingFailure(id, err, job);
     }
@@ -143,18 +186,20 @@ export class MediaProcessor {
     id: string,
     workspaceId: string,
     rawKey: string,
+    leaseId: string,
     job?: Job<ProcessMediaJobV1>,
   ) {
-    const tmpDir = os.tmpdir();
-    const inputPath = path.join(tmpDir, `raw_${id}.mp4`);
-    const outputPath = path.join(tmpDir, `opt_${id}.mp4`);
-    const thumbPath = path.join(tmpDir, `thumb_${id}.webp`);
+    // Unique isolated temporary directory per attempt (prevents collision across retries/processes)
+    const attemptDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `fanpage-${id}-`));
+    const inputPath = path.join(attemptDir, 'input.mp4');
+    const outputPath = path.join(attemptDir, 'output.mp4');
+    const thumbPath = path.join(attemptDir, 'thumb.webp');
 
     const processedKey = `workspaces/${workspaceId}/media/${id}/processed/video.mp4`;
     const thumbKey = `workspaces/${workspaceId}/media/${id}/processed/thumb.webp`;
 
     try {
-      log.info(`Downloading raw video from R2`, { mediaAssetId: id, rawKey });
+      log.info('Downloading raw video from R2', { mediaAssetId: id, rawKey });
       await this.storage.downloadToFile(rawKey, inputPath);
 
       // 1. Inspect and validate via ffprobe
@@ -167,21 +212,25 @@ export class MediaProcessor {
       const targetSec = durationSec > 1 ? durationSec * 0.5 : Math.max(0.1, durationSec * 0.5);
 
       // 2. Extract WebP thumbnail
-      log.info(`Generating WebP thumbnail`, { mediaAssetId: id });
+      log.info('Generating WebP thumbnail', { mediaAssetId: id });
       await this.optimizer.extractWebpThumbnail(inputPath, thumbPath, targetSec);
       await this.storage.uploadFromFile(thumbKey, thumbPath, 'image/webp');
 
       // 3. Transcode and optimize video to MP4 (H.264 / AAC / faststart)
-      log.info(`Transcoding and optimizing video for production`, { mediaAssetId: id });
+      log.info('Transcoding and optimizing video for production', { mediaAssetId: id });
       await this.optimizer.optimizeVideo(inputPath, outputPath);
 
       const stats = await fs.promises.stat(outputPath);
       // Upload optimized video to processedStorageKey, keeping rawStorageKey intact!
       await this.storage.uploadFromFile(processedKey, outputPath, 'video/mp4');
 
-      await this.db.$transaction(async (tx) => {
-        await tx.mediaAsset.update({
-          where: { id },
+      const updated = await this.db.$transaction(async (tx) => {
+        const res = await tx.mediaAsset.updateMany({
+          where: {
+            id,
+            status: 'PROCESSING',
+            processingLeaseId: leaseId,
+          },
           data: {
             status: 'VALIDATED',
             processingStatus: 'COMPLETED',
@@ -194,19 +243,30 @@ export class MediaProcessor {
             durationMs: durationSec > 0 ? Math.round(durationSec * 1000) : null,
             width: meta.width ?? null,
             height: meta.height ?? null,
+            processingLeaseId: null,
+            processingLeaseUntil: null,
             processingError: null,
           },
         });
-        await releasePostsForValidatedMedia(tx, id);
+        if (res.count === 1) {
+          await releasePostsForValidatedMedia(tx, id);
+        }
+        return res;
       });
 
-      log.info(`Video successfully processed and marked VALIDATED`, { mediaAssetId: id });
+      if (updated.count !== 1) {
+        log.warn('Discarding stale media processing attempt: lease expired or superseded', {
+          mediaAssetId: id,
+          leaseId,
+        });
+        return;
+      }
+
+      log.info('Video successfully processed and marked VALIDATED', { mediaAssetId: id });
     } catch (err: any) {
       await this.handleProcessingFailure(id, err, job);
     } finally {
-      await fs.promises.unlink(inputPath).catch(() => {});
-      await fs.promises.unlink(outputPath).catch(() => {});
-      await fs.promises.unlink(thumbPath).catch(() => {});
+      await fs.promises.rm(attemptDir, { recursive: true, force: true }).catch(() => {});
     }
   }
 }

@@ -40,7 +40,18 @@ function setup(status = 'COMMENT_PENDING', revision = 3, overrides: Record<strin
       update: vi.fn().mockResolvedValue({}),
     },
     mediaAsset: { findUnique: vi.fn().mockResolvedValue(null) },
-    $transaction: vi.fn().mockImplementation((queries) => Promise.all(queries)),
+    outboxEvent: {
+      findUnique: vi.fn().mockResolvedValue(null),
+      upsert: vi
+        .fn()
+        .mockImplementation(({ create }) => Promise.resolve({ ...create, id: 'outbox-1' })),
+    },
+    $transaction: vi.fn().mockImplementation((queries) => {
+      if (typeof queries === 'function') {
+        return queries(db);
+      }
+      return Promise.all(queries);
+    }),
   };
 
   const publisher = {
@@ -145,7 +156,7 @@ describe('ambiguous write handling and reconciliation (P0.5 & P0.6)', () => {
   });
 
   it('reconciles PUBLISH_UNKNOWN post when Meta confirms the post was created', async () => {
-    const { worker, db, publisher, queue } = setup('PUBLISH_UNKNOWN', 3);
+    const { worker, db, publisher } = setup('PUBLISH_UNKNOWN', 3);
     publisher.reconcilePublishedPost.mockResolvedValue({
       objectId: 'fb_found_id',
       postId: 'fb_found_post',
@@ -163,11 +174,11 @@ describe('ambiguous write handling and reconciliation (P0.5 & P0.6)', () => {
         facebookPostId: 'fb_found_post',
       }),
     });
-    // Enqueues first comment after reconciled success
-    expect(queue.add).toHaveBeenCalledWith(
-      'publish-first-comment',
-      expect.objectContaining({ postId: 'p1', revision: 3 }),
-      expect.anything(),
+    // Persists first comment via transactional outbox after reconciled success
+    expect(db.outboxEvent.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { dedupeKey: 'post-comment:p1:rev:3' },
+      }),
     );
   });
 

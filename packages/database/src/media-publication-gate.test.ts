@@ -29,11 +29,11 @@ describe('media-publication-gate', () => {
   });
 
   describe('ensureOutboxEvent', () => {
-    it('creates a new outbox event if dedupeKey does not exist', async () => {
+    it('creates a new outbox event if dedupeKey does not exist via upsert', async () => {
       const findUnique = vi.fn().mockResolvedValue(null);
-      const create = vi.fn().mockResolvedValue({ id: 'outbox-1', dedupeKey: 'k-1' });
+      const upsert = vi.fn().mockResolvedValue({ id: 'outbox-1', dedupeKey: 'k-1' });
       const tx = {
-        outboxEvent: { findUnique, create },
+        outboxEvent: { findUnique, upsert },
       } as unknown as Prisma.TransactionClient;
 
       const result = await ensureOutboxEvent(tx, {
@@ -46,7 +46,7 @@ describe('media-publication-gate', () => {
       });
 
       expect(result).toEqual({ id: 'outbox-1', dedupeKey: 'k-1' });
-      expect(create).toHaveBeenCalledTimes(1);
+      expect(upsert).toHaveBeenCalledTimes(1);
     });
 
     it('returns existing event if already exists and not failed', async () => {
@@ -100,17 +100,13 @@ describe('media-publication-gate', () => {
       });
     });
 
-    it('handles P2002 race condition gracefully by querying findUniqueOrThrow', async () => {
+    it('handles concurrent race condition safely via atomic upsert without throwing P2002', async () => {
       const findUnique = vi.fn().mockResolvedValue(null);
-      const p2002Error = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
-        code: 'P2002',
-        clientVersion: '6.0.0',
-      });
-      const create = vi.fn().mockRejectedValue(p2002Error);
-      const findUniqueOrThrow = vi.fn().mockResolvedValue({ id: 'outbox-raced', dedupeKey: 'k-1' });
+      const existingFromRace = { id: 'outbox-raced', dedupeKey: 'k-1', status: 'PENDING' };
+      const upsert = vi.fn().mockResolvedValue(existingFromRace);
 
       const tx = {
-        outboxEvent: { findUnique, create, findUniqueOrThrow },
+        outboxEvent: { findUnique, upsert },
       } as unknown as Prisma.TransactionClient;
 
       const result = await ensureOutboxEvent(tx, {
@@ -122,8 +118,12 @@ describe('media-publication-gate', () => {
         scheduledFor: new Date(),
       });
 
-      expect(result).toEqual({ id: 'outbox-raced', dedupeKey: 'k-1' });
-      expect(findUniqueOrThrow).toHaveBeenCalledWith({ where: { dedupeKey: 'k-1' } });
+      expect(result).toEqual(existingFromRace);
+      expect(upsert).toHaveBeenCalledWith({
+        where: { dedupeKey: 'k-1' },
+        create: expect.objectContaining({ dedupeKey: 'k-1' }),
+        update: {},
+      });
     });
   });
 
@@ -140,9 +140,10 @@ describe('media-publication-gate', () => {
       const findUnique = vi.fn().mockResolvedValue(null);
       const create = vi.fn().mockResolvedValue({ id: 'outbox-created' });
 
+      const upsert = vi.fn().mockResolvedValue({ id: 'outbox-created' });
       const tx = {
         scheduledPost: { findMany, updateMany },
-        outboxEvent: { findUnique, create },
+        outboxEvent: { findUnique, create, upsert },
       } as unknown as Prisma.TransactionClient;
 
       await releasePostsForValidatedMedia(tx, 'media-1', now);
@@ -178,20 +179,22 @@ describe('media-publication-gate', () => {
         data: { status: 'SCHEDULED', lastErrorCode: null, lastErrorMessage: null },
       });
 
-      // Two outbox events created with outboxKeys dedupeKey
-      expect(create).toHaveBeenCalledTimes(2);
-      expect(create).toHaveBeenCalledWith(
+      // Two outbox events created with outboxKeys dedupeKey via upsert
+      expect(upsert).toHaveBeenCalledTimes(2);
+      expect(upsert).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({
+          where: { dedupeKey: 'post-publish:post-1:rev:1' },
+          create: expect.objectContaining({
             dedupeKey: 'post-publish:post-1:rev:1',
             eventType: 'POST_PUBLISH',
             aggregateId: 'post-1',
           }),
         }),
       );
-      expect(create).toHaveBeenCalledWith(
+      expect(upsert).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({
+          where: { dedupeKey: 'post-publish:post-2:rev:2' },
+          create: expect.objectContaining({
             dedupeKey: 'post-publish:post-2:rev:2',
             eventType: 'POST_PUBLISH',
             aggregateId: 'post-2',

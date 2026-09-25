@@ -7,29 +7,17 @@ import {
   Inject,
   Injectable,
   NotFoundException,
-  OnModuleDestroy,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
-import { Queue } from 'bullmq';
-import IORedis from 'ioredis';
-import {
-  presignMediaSchema,
-  type PresignMediaInput,
-  type ProcessMediaJobV1,
-} from '@fanpage/contracts';
+import { presignMediaSchema, type PresignMediaInput } from '@fanpage/contracts';
 import { PrismaService } from '../common/prisma.service';
 import { releasePostsForValidatedMedia, ensureOutboxEvent } from '@fanpage/database';
 import { outboxKeys } from '@fanpage/contracts';
 import { OBJECT_STORAGE, type ObjectStoragePort } from '../storage/object-storage.port';
 
 @Injectable()
-export class MediaService implements OnModuleDestroy {
-  private connection = new IORedis(process.env.REDIS_URL!, { maxRetriesPerRequest: null });
-  private mediaQueue = new Queue<ProcessMediaJobV1>('media-processing', {
-    connection: this.connection,
-  });
-
+export class MediaService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(OBJECT_STORAGE) private readonly storage: ObjectStoragePort,
@@ -220,10 +208,5 @@ export class MediaService implements OnModuleDestroy {
       mimeType: asset.mimeType,
       sizeBytes: Number(asset.sizeBytes),
     };
-  }
-
-  async onModuleDestroy() {
-    await this.mediaQueue.close();
-    await this.connection.quit();
   }
 }

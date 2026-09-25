@@ -793,47 +793,37 @@ export class PostsService {
       );
     }
     await this.scheduling.assertRetryAvailable(id, post.revision, 'comment');
-    const updated = await this.prisma.scheduledPost.updateMany({
-      where: {
-        id,
-        workspaceId,
-        revision: post.revision,
-        status: 'COMMENT_FAILED',
-        facebookCommentId: null,
-      },
-      data: {
-        status: 'COMMENT_PENDING',
-        revision: { increment: 1 },
-        lastErrorCode: null,
-        lastErrorMessage: null,
-      },
-    });
-    if (updated.count !== 1) throw new ConflictException('El estado cambió. Actualiza el detalle.');
-    // A failed job remains in Redis; a new revision gives the manual retry a new job ID.
     const revision = post.revision + 1;
-    if (this.outbox) {
-      await this.outbox.createEvent(this.prisma, {
+    await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.scheduledPost.updateMany({
+        where: {
+          id,
+          workspaceId,
+          revision: post.revision,
+          status: 'COMMENT_FAILED',
+          facebookCommentId: null,
+        },
+        data: {
+          status: 'COMMENT_PENDING',
+          revision: { increment: 1 },
+          lastErrorCode: null,
+          lastErrorMessage: null,
+        },
+      });
+      if (updated.count !== 1)
+        throw new ConflictException('El estado cambió. Actualiza el detalle.');
+
+      await ensureOutboxEvent(tx, {
+        dedupeKey: outboxKeys.comment(id, revision),
         eventType: 'POST_COMMENT',
         aggregateType: 'ScheduledPost',
         aggregateId: id,
         payload: { postId: id, revision },
         scheduledFor: new Date(),
       });
-      this.outbox.notifyRelay();
-    }
-    try {
-      await this.scheduling.enqueueComment(id, revision);
-    } catch (error) {
-      await this.prisma.scheduledPost.updateMany({
-        where: { id, revision, status: 'COMMENT_PENDING' },
-        data: {
-          status: 'COMMENT_FAILED',
-          lastErrorCode: 'QUEUE_ERROR',
-          lastErrorMessage: 'No se pudo encolar el comentario.',
-        },
-      });
-      throw error;
-    }
+    });
+
+    this.outbox?.notifyRelay();
     await this.audit(userId, workspaceId, 'post.retry_comment', id);
     return this.get(workspaceId, id);
   }
@@ -856,6 +846,7 @@ export class PostsService {
             'QUEUED',
             'PUBLISHING',
             'PROCESSING_MEDIA',
+            'WAITING_MEDIA',
             'PUBLISHED',
             'COMPLETED',
             'COMMENT_PENDING',

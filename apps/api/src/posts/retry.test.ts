@@ -16,20 +16,35 @@ function setup(status = 'COMMENT_FAILED') {
   const db = {
     scheduledPost: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     auditEvent: { create: vi.fn().mockResolvedValue({}) },
+    outboxEvent: {
+      findUnique: vi.fn().mockResolvedValue(null),
+      upsert: vi
+        .fn()
+        .mockImplementation(({ create }) => Promise.resolve({ ...create, id: 'outbox-1' })),
+    },
+    $transaction: vi.fn().mockImplementation(async (cb) => {
+      if (typeof cb === 'function') {
+        return cb(db);
+      }
+      return Promise.all(cb);
+    }),
   };
   const scheduling = {
     assertRetryAvailable: vi.fn().mockResolvedValue(undefined),
     enqueueComment: vi.fn().mockResolvedValue(undefined),
     enqueue: vi.fn().mockResolvedValue(undefined),
   };
-  const service = new PostsService(db as never, scheduling as never, {} as never);
+  const outbox = {
+    notifyRelay: vi.fn(),
+  };
+  const service = new PostsService(db as never, scheduling as never, {} as never, outbox as never);
   vi.spyOn(service, 'get').mockResolvedValue(post as never);
-  return { service, db, scheduling };
+  return { service, db, scheduling, outbox };
 }
 
 describe('safe manual retries', () => {
   it('uses a new revision for the comment without reuploading the video', async () => {
-    const { service, db, scheduling } = setup();
+    const { service, db, scheduling, outbox } = setup();
     await service.retryComment('u1', 'w1', 'p1');
     expect(db.scheduledPost.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -42,7 +57,13 @@ describe('safe manual retries', () => {
         data: expect.objectContaining({ status: 'COMMENT_PENDING', revision: { increment: 1 } }),
       }),
     );
-    expect(scheduling.enqueueComment).toHaveBeenCalledWith('p1', 4);
+    expect(db.outboxEvent.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { dedupeKey: 'post-comment:p1:rev:4' },
+      }),
+    );
+    expect(outbox.notifyRelay).toHaveBeenCalledTimes(1);
+    expect(scheduling.enqueueComment).not.toHaveBeenCalled();
     expect(scheduling.enqueue).not.toHaveBeenCalled();
   });
 
@@ -61,7 +82,7 @@ describe('safe manual retries', () => {
   });
 
   it('only enqueues one comment when simultaneous requests see the same failed state', async () => {
-    const { service, db, scheduling } = setup();
+    const { service, db } = setup();
     db.scheduledPost.updateMany
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 0 });
@@ -70,20 +91,12 @@ describe('safe manual retries', () => {
       service.retryComment('u1', 'w1', 'p1'),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
-    expect(scheduling.enqueueComment).toHaveBeenCalledTimes(1);
+    expect(db.outboxEvent.upsert).toHaveBeenCalledTimes(1);
   });
 
-  it('restores a retryable state if the queue cannot accept the comment', async () => {
-    const { service, db, scheduling } = setup();
-    scheduling.enqueueComment.mockRejectedValue(new Error('Redis unavailable'));
-    await expect(service.retryComment('u1', 'w1', 'p1')).rejects.toThrow('Redis unavailable');
-    expect(db.scheduledPost.updateMany).toHaveBeenLastCalledWith({
-      where: { id: 'p1', revision: 4, status: 'COMMENT_PENDING' },
-      data: {
-        status: 'COMMENT_FAILED',
-        lastErrorCode: 'QUEUE_ERROR',
-        lastErrorMessage: 'No se pudo encolar el comentario.',
-      },
-    });
+  it('aborts transaction if outbox creation fails', async () => {
+    const { service, db } = setup();
+    db.outboxEvent.upsert.mockRejectedValue(new Error('DB transaction error'));
+    await expect(service.retryComment('u1', 'w1', 'p1')).rejects.toThrow('DB transaction error');
   });
 });

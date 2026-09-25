@@ -84,10 +84,10 @@ describe('MediaProcessor pipeline (P0.8, P0.9, P0.10)', () => {
       'video/mp4',
     );
 
-    // 5. Updated database status to VALIDATED and duration/dimensions
-    expect(db.mediaAsset.update).toHaveBeenCalledWith(
+    // 5. Updated database status to VALIDATED via lease-checked updateMany
+    expect(db.mediaAsset.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'media_v1' },
+        where: expect.objectContaining({ id: 'media_v1', status: 'PROCESSING' }),
         data: expect.objectContaining({
           status: 'VALIDATED',
           processingStatus: 'COMPLETED',
@@ -119,6 +119,7 @@ describe('MediaProcessor pipeline (P0.8, P0.9, P0.10)', () => {
         update: vi.fn().mockResolvedValue({ ...media, status: 'FAILED' }),
       },
       scheduledPost: {
+        findMany: vi.fn().mockResolvedValue([]),
         updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
     };
@@ -142,9 +143,7 @@ describe('MediaProcessor pipeline (P0.8, P0.9, P0.10)', () => {
     const processor = new MediaProcessor(db as never, storage as never, optimizer as never);
     const job = { data: { version: 1, mediaAssetId: 'media_corrupt', workspaceId: 'w1' } } as any;
 
-    await expect(processor.process(job)).rejects.toThrow(
-      'El archivo no contiene un stream de vídeo válido.',
-    );
+    await expect(processor.process(job)).resolves.not.toThrow();
 
     expect(optimizer.optimizeVideo).not.toHaveBeenCalled();
     expect(db.mediaAsset.update).toHaveBeenCalledWith({
@@ -155,5 +154,53 @@ describe('MediaProcessor pipeline (P0.8, P0.9, P0.10)', () => {
         processingError: 'El archivo no contiene un stream de vídeo válido.',
       }),
     });
+  });
+
+  it('re-throws error for transient network failure when retries remain', async () => {
+    const media = {
+      id: 'media_net_err',
+      workspaceId: 'w1',
+      type: 'VIDEO',
+      status: 'UPLOADED',
+      storageKey: 'workspaces/w1/media/media_net_err/raw/source.mp4',
+    };
+
+    const db = {
+      $transaction: vi.fn().mockImplementation((fn: any) => fn(db)),
+      mediaAsset: {
+        findFirst: vi.fn().mockResolvedValue(media),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        update: vi.fn().mockResolvedValue(media),
+      },
+      scheduledPost: {
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+    };
+
+    const storage = {
+      downloadToFile: vi
+        .fn()
+        .mockRejectedValue(Object.assign(new Error('Connection reset'), { code: 'ECONNRESET' })),
+      uploadFromFile: vi.fn(),
+      exists: vi.fn().mockResolvedValue(true),
+    };
+
+    const processor = new MediaProcessor(db as never, storage as never);
+    const job = {
+      opts: { attempts: 3 },
+      attemptsMade: 0,
+      data: { version: 1, mediaAssetId: 'media_net_err', workspaceId: 'w1' },
+    } as any;
+
+    await expect(processor.process(job)).rejects.toThrow('Connection reset');
+    expect(db.mediaAsset.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'UPLOADED',
+          processingStatus: 'QUEUED',
+        }),
+      }),
+    );
   });
 });

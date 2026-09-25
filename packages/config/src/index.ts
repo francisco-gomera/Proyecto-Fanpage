@@ -66,8 +66,11 @@ export const serverEnvSchema = z.object({
     .default(50 * 1024 * 1024),
   MIN_SCHEDULE_LEAD_SECONDS: z.coerce.number().nonnegative().default(60),
   MAINTENANCE_INTERVAL_MS: z.coerce.number().positive().default(300000),
-  PUBLISH_WORKER_CONCURRENCY: z.coerce.number().positive().default(15),
-  MEDIA_WORKER_CONCURRENCY: z.coerce.number().positive().default(3),
+  PUBLISH_WORKER_CONCURRENCY: z.coerce.number().positive().default(5),
+  MEDIA_WORKER_CONCURRENCY: z.coerce.number().positive().default(1),
+  MEDIA_JOB_LOCK_DURATION_MS: z.coerce.number().positive().default(300000),
+  MEDIA_JOB_MAX_STALLED_COUNT: z.coerce.number().positive().default(2),
+  FFMPEG_THREADS: z.coerce.number().positive().default(1),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   SENTRY_DSN: z.string().optional(),
 });

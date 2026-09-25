@@ -146,6 +146,8 @@ export async function optimizeVideo(inputPath: string, outputPath: string): Prom
     'fast',
     '-crf',
     '23',
+    '-threads',
+    String(process.env.FFMPEG_THREADS ?? '1'),
     '-c:a',
     'aac',
     '-b:a',

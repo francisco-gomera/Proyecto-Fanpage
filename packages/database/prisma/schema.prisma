@@ -267,6 +267,9 @@ model MediaAsset {
   thumbnailStorageKey String?
   processingStatus    String?
   processingError     String?
+  processingLeaseId   String?
+  processingLeaseUntil DateTime?
+  processingStartedAt DateTime?
   originalName        String
   mimeType      String
   sizeBytes     BigInt

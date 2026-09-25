@@ -59,26 +59,19 @@ export async function ensureOutboxEvent(
     return existing;
   }
 
-  try {
-    return await tx.outboxEvent.create({
-      data: {
-        dedupeKey: params.dedupeKey,
-        eventType: params.eventType,
-        aggregateType: params.aggregateType,
-        aggregateId: params.aggregateId,
-        payload: params.payload as Prisma.InputJsonValue,
-        scheduledFor: params.scheduledFor,
-        status: 'PENDING',
-      },
-    });
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      return tx.outboxEvent.findUniqueOrThrow({
-        where: { dedupeKey: params.dedupeKey },
-      });
-    }
-    throw error;
-  }
+  return tx.outboxEvent.upsert({
+    where: { dedupeKey: params.dedupeKey },
+    create: {
+      dedupeKey: params.dedupeKey,
+      eventType: params.eventType,
+      aggregateType: params.aggregateType,
+      aggregateId: params.aggregateId,
+      payload: params.payload as Prisma.InputJsonValue,
+      scheduledFor: params.scheduledFor,
+      status: 'PENDING',
+    },
+    update: {},
+  });
 }
 
 export async function releasePostsForValidatedMedia(

@@ -50,7 +50,12 @@ async function bootstrap() {
         },
       );
     },
-    { connection, concurrency: Number(process.env.MEDIA_WORKER_CONCURRENCY ?? 3) },
+    {
+      connection,
+      concurrency: Number(process.env.MEDIA_WORKER_CONCURRENCY ?? 1),
+      lockDuration: Number(process.env.MEDIA_JOB_LOCK_DURATION_MS ?? 300000),
+      maxStalledCount: Number(process.env.MEDIA_JOB_MAX_STALLED_COUNT ?? 2),
+    },
   );
 
   const worker = new Worker<PublishMediaJobV1>(
@@ -82,7 +87,10 @@ async function bootstrap() {
         },
       );
     },
-    { connection, concurrency: Number(process.env.PUBLISH_WORKER_CONCURRENCY ?? 15) },
+    {
+      connection,
+      concurrency: Number(process.env.PUBLISH_WORKER_CONCURRENCY ?? 5),
+    },
   );
   const maintenanceIntervalMs = Number(process.env.MAINTENANCE_INTERVAL_MS ?? 300000);
   const maintenance = new Queue('maintenance', { connection });
@@ -307,6 +315,19 @@ async function bootstrap() {
       jobId: job?.id,
       jobName: job?.name,
     });
+  });
+
+  mediaWorker.on('stalled', (jobId) => {
+    workerLogger.error('Media job stalled', undefined, { jobId });
+  });
+  mediaWorker.on('error', (error) => {
+    workerLogger.error('Media Worker internal error', error);
+  });
+  connection.on('error', (error) => {
+    workerLogger.error('Redis connection error', error);
+  });
+  connection.on('reconnecting', () => {
+    workerLogger.warn('Redis connection reconnecting');
   });
   mediaWorker.on('failed', (job, error) => {
     workerLogger.error(`Media processing job failed: ${job?.name}`, error, {

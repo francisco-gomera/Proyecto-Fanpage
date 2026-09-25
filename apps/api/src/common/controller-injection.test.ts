@@ -43,6 +43,9 @@ const database = {
   outboxEvent: {
     findUnique: vi.fn().mockResolvedValue(null),
     create: vi.fn().mockImplementation(({ data }) => Promise.resolve({ ...data, id: 'outbox-1' })),
+    upsert: vi
+      .fn()
+      .mockImplementation(({ create }) => Promise.resolve({ ...create, id: 'outbox-1' })),
   },
   $queryRaw: vi
     .fn()
@@ -134,7 +137,7 @@ describe('controller dependency injection over HTTP', () => {
         }),
       }),
     );
-    expect(database.outboxEvent.create).toHaveBeenCalledTimes(2);
+    expect(database.outboxEvent.upsert).toHaveBeenCalledTimes(2);
   });
 
   it('injects the media service and forwards workspace ownership', async () => {
