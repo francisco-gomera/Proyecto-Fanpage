@@ -94,6 +94,7 @@ export async function releasePostsForValidatedMedia(
     },
   });
 
+  let releasedCount = 0;
   for (const post of posts) {
     const publishAt = post.scheduledFor && post.scheduledFor > now ? post.scheduledFor : now;
 
@@ -116,6 +117,7 @@ export async function releasePostsForValidatedMedia(
     });
 
     if (changed.count !== 1) continue;
+    releasedCount++;
 
     await ensureOutboxEvent(tx, {
       dedupeKey: outboxKeys.publish(post.id, post.revision),
@@ -130,4 +132,29 @@ export async function releasePostsForValidatedMedia(
       scheduledFor: publishAt,
     });
   }
+
+  return releasedCount;
+}
+
+export async function rearmOutboxEvent(
+  tx: Prisma.TransactionClient,
+  params: {
+    dedupeKey: string;
+    scheduledFor?: Date;
+  },
+): Promise<number> {
+  const result = await tx.outboxEvent.updateMany({
+    where: {
+      dedupeKey: params.dedupeKey,
+    },
+    data: {
+      status: 'PENDING',
+      attempts: 0,
+      lastError: null,
+      processedAt: null,
+      scheduledFor: params.scheduledFor ?? new Date(),
+    },
+  });
+
+  return result.count;
 }

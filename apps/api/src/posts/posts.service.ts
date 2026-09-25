@@ -1,4 +1,9 @@
-import { lockMedia, ensureOutboxEvent } from '@fanpage/database';
+import {
+  lockMedia,
+  ensureOutboxEvent,
+  cleanupCancelledMediaAssets,
+  cleanupTerminalMediaAssets,
+} from '@fanpage/database';
 import { outboxKeys } from '@fanpage/contracts';
 import { logger } from '@fanpage/logger';
 import { OutboxService } from '../outbox/outbox.service';
@@ -836,64 +841,17 @@ export class PostsService {
 
       if (!media) return;
 
-      // Check if ANY other post using this media (excluding the ones being cancelled right now) is active or published
-      const hasActiveOrPublished = media.posts.some(
-        (p) =>
-          !cancellingPostIds.includes(p.id) &&
-          [
-            'DRAFT',
-            'SCHEDULED',
-            'QUEUED',
-            'PUBLISHING',
-            'PROCESSING_MEDIA',
-            'WAITING_MEDIA',
-            'PUBLISHED',
-            'COMPLETED',
-            'COMMENT_PENDING',
-            'PUBLISH_FAILED',
-            'COMMENT_FAILED',
-          ].includes(p.status),
-      );
+      const result = await cleanupCancelledMediaAssets(this.storage, media, cancellingPostIds[0]);
 
-      // If all posts referencing this mediaAsset are CANCELLED (or deleted):
-      if (!hasActiveOrPublished) {
-        log.info('All posts for media are cancelled. Deleting video AND image thumbnail from R2', {
-          mediaAssetId: media.id,
-        });
-
-        // 1. Delete main file (video or image) from R2
-        if (await this.storage.exists(media.storageKey)) {
-          await this.storage.delete(media.storageKey);
-          console.log(
-            `[Media Cleanup - Cancelled] Deleted main media from R2: ${media.storageKey}`,
-          );
-        }
-
-        // 2. Delete WebP thumbnail from R2 if present
-        const thumbKey = `${media.storageKey}_thumb.webp`;
-        if (await this.storage.exists(thumbKey)) {
-          await this.storage.delete(thumbKey);
-          log.info('Deleted WebP thumbnail from R2', {
-            mediaAssetId: media.id,
-            thumbnailKey: thumbKey,
-          });
-        }
-
-        // 3. Update mediaAsset status to DELETED
+      if (result.allCancelled) {
         await this.prisma.mediaAsset.update({
           where: { id: media.id },
           data: { status: 'DELETED' },
         });
         log.info('Updated mediaAsset status to DELETED', { mediaAssetId: media.id });
-      } else {
-        // If there are still completed posts, run the standard cleanup check
-        await this.checkAndCleanupMediaAsset(mediaAssetId);
       }
     } catch (err) {
-      console.error(
-        '[Media Cleanup - Cancelled] Error cleaning up R2 assets on cancellation:',
-        err,
-      );
+      log.error('Error cleaning up media asset on cancellation', err, { mediaAssetId });
     }
   }
 
@@ -904,26 +862,12 @@ export class PostsService {
         include: { posts: { select: { id: true, status: true } } },
       });
 
-      if (!media || media.type !== 'VIDEO' || media.posts.length === 0) return;
-
-      const hasPending = media.posts.some((p) =>
-        ['DRAFT', 'SCHEDULED', 'QUEUED', 'PUBLISHING', 'PROCESSING_MEDIA'].includes(p.status),
-      );
-      const hasFailed = media.posts.some((p) =>
-        ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status),
-      );
-
-      // Only delete if NO posts are pending and NO posts are in error
-      if (!hasPending && !hasFailed) {
-        console.log(
-          `[Media Cleanup API] All pages completed/resolved for video ${media.id}. Deleting raw video from R2: ${media.storageKey}`,
-        );
-        if (await this.storage.exists(media.storageKey)) {
-          await this.storage.delete(media.storageKey);
-          console.log(
-            `[Media Cleanup API] Deleted ${media.storageKey} from R2. Preserved WebP thumbnail.`,
-          );
-        }
+      if (!media) return;
+      const cleaned = await cleanupTerminalMediaAssets(this.storage, media);
+      if (cleaned) {
+        log.info('Deleted video assets from R2. Preserved WebP thumbnail', {
+          mediaAssetId: media.id,
+        });
       }
     } catch (err) {
       log.error('Error checking/cleaning media asset in API', err, { mediaAssetId });

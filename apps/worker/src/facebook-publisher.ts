@@ -83,6 +83,13 @@ function decodeBody(buffer: Buffer, encodingHeader: string | null): Buffer {
 async function parseJsonResponse<T>(response: Response): Promise<T> {
   const arrayBuffer = await response.arrayBuffer();
   const rawBuffer = Buffer.from(arrayBuffer);
+
+  try {
+    return JSON.parse(rawBuffer.toString('utf8')) as T;
+  } catch {
+    // fallback defensivo si proxy/CDN ignoró identity o si venía comprimido
+  }
+
   const encoding = response.headers.get('content-encoding');
   const decodedBuffer = decodeBody(rawBuffer, encoding);
 
@@ -141,6 +148,7 @@ export class MetaFacebookPublisher implements FacebookPublisher {
           method,
           headers: {
             accept: 'application/json',
+            'accept-encoding': 'identity',
             ...(body ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
           },
           body: body ? new URLSearchParams(body) : undefined,

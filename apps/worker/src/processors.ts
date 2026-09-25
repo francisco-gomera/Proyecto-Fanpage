@@ -22,7 +22,12 @@ function shouldRetryPublish(error: unknown): boolean {
 }
 
 import { logger } from '@fanpage/logger';
-import { PrismaClient, type AttemptStep, ensureOutboxEvent } from '@fanpage/database';
+import {
+  PrismaClient,
+  type AttemptStep,
+  ensureOutboxEvent,
+  cleanupTerminalMediaAssets,
+} from '@fanpage/database';
 import { Queue, type Job } from 'bullmq';
 import type { PublishMediaJobV1 } from '@fanpage/contracts';
 import { jobIds, outboxKeys } from '@fanpage/contracts';
@@ -498,6 +503,37 @@ export class Processors {
       ]);
       if (post.mediaAssetId) await this.checkAndCleanupMediaAsset(post.mediaAssetId);
     } catch (error) {
+      const isAmbiguous =
+        error &&
+        typeof error === 'object' &&
+        (('category' in error && error.category === 'AMBIGUOUS_WRITE') ||
+          ('code' in error && error.code === 'AMBIGUOUS_WRITE'));
+
+      if (isAmbiguous) {
+        log.warn('comment_ambiguous_write', { postId: post.id, attemptId: a.id });
+        await this.db.$transaction([
+          this.db.scheduledPost.update({
+            where: { id: post.id },
+            data: {
+              status: 'COMMENT_FAILED',
+              lastErrorCode: 'COMMENT_AMBIGUOUS_WRITE',
+              lastErrorMessage:
+                'No se pudo confirmar si Meta creó el comentario. No se reintentó automáticamente para evitar duplicados.',
+            },
+          }),
+          this.db.publicationAttempt.update({
+            where: { id: a.id },
+            data: {
+              status: 'FAILED',
+              finishedAt: new Date(),
+              errorCode: 'COMMENT_AMBIGUOUS_WRITE',
+              errorMessage: 'Ambiguous write when posting first comment',
+            },
+          }),
+        ]);
+        return;
+      }
+
       await this.failed(post.id, a.id, 'COMMENT_FAILED', error);
       throw error;
     }
@@ -567,39 +603,9 @@ export class Processors {
         include: { posts: { select: { id: true, status: true } } },
       });
 
-      if (!media || media.type !== 'VIDEO' || media.posts.length === 0) return;
-
-      const hasPending = media.posts.some((p) =>
-        [
-          'DRAFT',
-          'SCHEDULED',
-          'QUEUED',
-          'PUBLISHING',
-          'PUBLISH_UNKNOWN',
-          'PROCESSING_MEDIA',
-          'WAITING_MEDIA',
-        ].includes(p.status),
-      );
-      const hasFailed = media.posts.some((p) =>
-        ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status),
-      );
-
-      // Only delete if NO posts are pending and NO posts are in error
-      if (!hasPending && !hasFailed) {
-        log.info('All pages completed/resolved for video. Deleting raw video from R2', {
-          mediaAssetId: media.id,
-        });
-        if (media.rawStorageKey) await this.storage.delete(media.rawStorageKey).catch(() => {});
-        if (media.processedStorageKey && media.processedStorageKey !== media.rawStorageKey) {
-          await this.storage.delete(media.processedStorageKey).catch(() => {});
-        }
-        if (
-          media.storageKey &&
-          media.storageKey !== media.rawStorageKey &&
-          media.storageKey !== media.processedStorageKey
-        ) {
-          await this.storage.delete(media.storageKey).catch(() => {});
-        }
+      if (!media) return;
+      const cleaned = await cleanupTerminalMediaAssets(this.storage, media);
+      if (cleaned) {
         log.info('Deleted video assets from R2. Preserved WebP thumbnail', {
           mediaAssetId: media.id,
         });

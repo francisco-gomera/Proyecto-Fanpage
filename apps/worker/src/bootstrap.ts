@@ -12,7 +12,7 @@ setGlobalDispatcher(
 import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');
 import { parseServerEnv } from '@fanpage/config';
-import { PrismaClient, ensureOutboxEvent } from '@fanpage/database';
+import { PrismaClient, ensureOutboxEvent, rearmOutboxEvent } from '@fanpage/database';
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import type { PublishMediaJobV1, ProcessMediaJobV1 } from '@fanpage/contracts';
@@ -270,6 +270,68 @@ async function bootstrap() {
             });
           }
         }
+      }
+
+      // 7. Recover expired MediaAsset processing leases (Phase 2 & 3)
+      const expiredMedia = await db.mediaAsset.findMany({
+        where: {
+          status: 'PROCESSING',
+          processingLeaseUntil: { lt: now },
+        },
+        select: {
+          id: true,
+          workspaceId: true,
+          processingLeaseId: true,
+        },
+      });
+
+      for (const media of expiredMedia) {
+        workerLogger.warn('media_lease_expired', {
+          mediaAssetId: media.id,
+          leaseId: media.processingLeaseId,
+        });
+
+        await db.$transaction(async (tx) => {
+          const recovered = await tx.mediaAsset.updateMany({
+            where: {
+              id: media.id,
+              status: 'PROCESSING',
+              processingLeaseUntil: { lt: now },
+            },
+            data: {
+              status: 'UPLOADED',
+              processingStatus: 'QUEUED',
+              processingLeaseId: null,
+              processingLeaseUntil: null,
+              processingError: 'Processing lease expired; automatically recovered.',
+            },
+          });
+
+          if (recovered.count !== 1) return;
+
+          const dedupeKey = outboxKeys.mediaProcess(media.id);
+          const rearmed = await rearmOutboxEvent(tx, { dedupeKey, scheduledFor: now });
+          if (rearmed > 0) {
+            workerLogger.info('outbox_rearmed', {
+              dedupeKey,
+              mediaAssetId: media.id,
+              count: rearmed,
+            });
+          } else {
+            await ensureOutboxEvent(tx, {
+              dedupeKey,
+              eventType: 'MEDIA_PROCESS',
+              aggregateType: 'MediaAsset',
+              aggregateId: media.id,
+              payload: {
+                mediaAssetId: media.id,
+                workspaceId: media.workspaceId,
+              },
+              scheduledFor: now,
+            });
+          }
+        });
+        workerLogger.info('media_lease_recovered', { mediaAssetId: media.id });
       }
 
       // 6. Auto-heal stuck or failed comments

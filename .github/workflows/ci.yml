@@ -80,6 +80,11 @@ jobs:
           DATABASE_URL: postgresql://fanpage:fanpage_ci_password@localhost:5432/fanpage_ci?schema=public
           REDIS_URL: redis://localhost:6379
           ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          TOKEN_ENCRYPTION_KEY_V1: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          TOKEN_ENCRYPTION_ACTIVE_VERSION: 1
+          OBJECT_STORAGE_BUCKET: fanpage-ci-bucket
+          OBJECT_STORAGE_ACCESS_KEY_ID: ci_key
+          OBJECT_STORAGE_SECRET_ACCESS_KEY: ci_secret
           WEB_URL: http://localhost:3000
           META_APP_ID: test_app_id
           META_APP_SECRET: test_app_secret

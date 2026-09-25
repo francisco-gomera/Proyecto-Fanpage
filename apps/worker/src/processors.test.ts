@@ -102,6 +102,35 @@ describe('comment retry processing', () => {
     });
   });
 
+  it('FASE 21: does not rethrow on AMBIGUOUS_WRITE when publishing comment to prevent duplicate comments', async () => {
+    const { worker, db, publisher, job } = setup('COMMENT_PENDING', 3, {
+      facebookObjectId: 'video1',
+    });
+    publisher.publishPageComment.mockRejectedValue(
+      Object.assign(new Error('Network cut while creating comment'), {
+        code: 'AMBIGUOUS_WRITE',
+        category: 'AMBIGUOUS_WRITE',
+      }),
+    );
+
+    await expect(worker.comment(job)).resolves.not.toThrow();
+
+    expect(db.scheduledPost.update).toHaveBeenCalledWith({
+      where: { id: 'p1' },
+      data: expect.objectContaining({
+        status: 'COMMENT_FAILED',
+        lastErrorCode: 'COMMENT_AMBIGUOUS_WRITE',
+      }),
+    });
+    expect(db.publicationAttempt.update).toHaveBeenCalledWith({
+      where: { id: 'a1' },
+      data: expect.objectContaining({
+        status: 'FAILED',
+        errorCode: 'COMMENT_AMBIGUOUS_WRITE',
+      }),
+    });
+  });
+
   it.each(['COMPLETED', 'CANCELLED', 'PROCESSING_MEDIA'])(
     'does not comment on a %s job',
     async (status) => {

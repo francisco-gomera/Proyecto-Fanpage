@@ -55,20 +55,33 @@ El release ejecuta una sola vez `pnpm --filter @fanpage/database migrate:deploy`
 
 Para el pipeline de GitHub Actions y despliegues en Staging/Producción, configurar en los Secrets del Repositorio (`Settings -> Secrets and variables -> Actions`):
 
-| Secreto / Variable     | Requerido | Descripción                                                       |
-| ---------------------- | --------- | ----------------------------------------------------------------- |
-| `DATABASE_URL`         | Sí        | URI de conexión PostgreSQL (con SSL en producción).               |
-| `REDIS_URL`            | Sí        | URI de conexión Redis (con TLS y auth si está disponible).        |
-| `ENCRYPTION_KEY`       | Sí        | Clave hex de 64 caracteres (256 bits) para el TokenVault AES-GCM. |
-| `META_APP_ID`          | Sí        | Identificador de aplicación en Meta for Developers.               |
-| `META_APP_SECRET`      | Sí        | Clave secreta de la aplicación Meta para OAuth y HMAC.            |
-| `R2_ACCOUNT_ID`        | Sí        | Cloudflare Account ID para R2.                                    |
-| `R2_ACCESS_KEY_ID`     | Sí        | API Token Access Key ID de Cloudflare R2.                         |
-| `R2_SECRET_ACCESS_KEY` | Sí        | API Token Secret Access Key de Cloudflare R2.                     |
-| `R2_BUCKET_NAME`       | Sí        | Nombre del bucket R2 (`fanpage-media`).                           |
-| `WEB_URL`              | Sí        | URL canónica del frontend (e.g. `https://app.midominio.com`).     |
-| `DEPLOY_WEBHOOK_URL`   | Opcional  | Webhook para gatillar redespliegue en Railway, Render o CapRover. |
-| `PUBLIC_APP_URL`       | Opcional  | URL pública para la verificación de salud post-despliegue en CI.  |
+| Secreto / Variable                 | Requerido | Descripción                                                                   |
+| ---------------------------------- | --------- | ----------------------------------------------------------------------------- |
+| `DATABASE_URL`                     | Sí        | URI de conexión PostgreSQL (con SSL en producción).                           |
+| `REDIS_URL`                        | Sí        | URI de conexión Redis (con TLS y auth si está disponible).                    |
+| `TOKEN_ENCRYPTION_KEY_V1`          | Sí        | Clave segura de al menos 43 caracteres (base64 o hex) para TokenVault.        |
+| `TOKEN_ENCRYPTION_ACTIVE_VERSION`  | No        | Versión activa de encriptación (por defecto `1`).                             |
+| `META_APP_ID`                      | Sí        | Identificador de aplicación en Meta for Developers.                           |
+| `META_APP_SECRET`                  | Sí        | Clave secreta de la aplicación Meta para OAuth y HMAC.                        |
+| `OBJECT_STORAGE_PROVIDER`          | No        | Proveedor (`r2` o `s3`, por defecto `r2`).                                    |
+| `OBJECT_STORAGE_ENDPOINT`          | No        | Endpoint S3 compatible (ej. `https://<account_id>.r2.cloudflarestorage.com`). |
+| `OBJECT_STORAGE_REGION`            | No        | Región de almacenamiento (`auto` o us-east-1).                                |
+| `OBJECT_STORAGE_BUCKET`            | Sí        | Nombre del bucket (`fanpage-media`).                                          |
+| `OBJECT_STORAGE_ACCESS_KEY_ID`     | Sí        | API Token Access Key ID de Cloudflare R2 / AWS S3.                            |
+| `OBJECT_STORAGE_SECRET_ACCESS_KEY` | Sí        | API Token Secret Access Key de Cloudflare R2 / AWS S3.                        |
+| `OBJECT_STORAGE_FORCE_PATH_STYLE`  | No        | Path style URLs (`false` para R2, `true` para MinIO/LocalStack).              |
+| `WEB_URL`                          | Sí        | URL canónica del frontend (e.g. `https://app.midominio.com`).                 |
+| `PUBLISH_WORKER_CONCURRENCY`       | No        | Concurrencia de publicaciones paralelas (por defecto `5`).                    |
+| `MEDIA_WORKER_CONCURRENCY`         | No        | Concurrencia de procesamiento de media (por defecto `1`).                     |
+| `MEDIA_JOB_LOCK_DURATION_MS`       | No        | Duración del lock BullMQ para jobs de media (por defecto `300000`).           |
+| `MEDIA_JOB_MAX_STALLED_COUNT`      | No        | Máximo de stalls tolerados antes de fallar (por defecto `2`).                 |
+| `MEDIA_PROCESSING_LEASE_MS`        | No        | Duración del lease en BD para procesamiento (por defecto `600000`).           |
+| `MEDIA_LEASE_HEARTBEAT_MS`         | No        | Intervalo de renovación de lease en worker (por defecto `60000`).             |
+| `FFMPEG_THREADS`                   | No        | Hilos permitidos a FFmpeg (por defecto `1`).                                  |
+| `FFMPEG_TIMEOUT_MS`                | No        | Timeout de transcodificación FFmpeg (por defecto `900000`).                   |
+| `MAINTENANCE_INTERVAL_MS`          | No        | Intervalo del loop de mantenimiento en worker (por defecto `300000`).         |
+| `DEPLOY_WEBHOOK_URL`               | Opcional  | Webhook para gatillar redespliegue en Railway, Render o CapRover.             |
+| `PUBLIC_APP_URL`                   | Opcional  | URL pública para la verificación de salud post-despliegue en CI.              |
 
 ## Estrategia de CI/CD
 

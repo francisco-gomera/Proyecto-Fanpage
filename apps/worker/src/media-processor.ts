@@ -44,7 +44,8 @@ export class MediaProcessor {
 
     const leaseId = randomUUID();
     const now = new Date();
-    const leaseUntil = new Date(now.getTime() + 10 * 60_000); // 10 minutes lease
+    const leaseMs = Number(process.env.MEDIA_PROCESSING_LEASE_MS ?? 600000);
+    const leaseUntil = new Date(now.getTime() + leaseMs);
 
     // CAS lock with lease: only acquire if UPLOADED or if PROCESSING with an expired lease
     const locked = await this.db.mediaAsset.updateMany({
@@ -63,6 +64,8 @@ export class MediaProcessor {
     });
 
     if (locked.count !== 1) return;
+
+    log.info('media_lease_acquired', { mediaAssetId: media.id, leaseId });
 
     if (media.type === 'VIDEO') {
       await this.processVideo(
@@ -83,38 +86,84 @@ export class MediaProcessor {
     }
   }
 
-  private async handleProcessingFailure(id: string, err: any, job?: Job<ProcessMediaJobV1>) {
-    log.error('Failed processing media', err, { mediaAssetId: id });
+  private async handleProcessingFailure(
+    id: string,
+    leaseId: string,
+    err: unknown,
+    job?: Job<ProcessMediaJobV1>,
+  ) {
+    const safeMessage = err instanceof Error ? err.message : String(err);
+    const errCode = (
+      err && typeof err === 'object' && 'code' in err ? String(err.code) : ''
+    ).toUpperCase();
+    if (errCode === 'FFMPEG_TIMEOUT') {
+      log.error('media_processing_timeout', { mediaAssetId: id, leaseId });
+    }
+    log.error('Failed processing media', err, { mediaAssetId: id, leaseId });
     const maxAttempts = Number(job?.opts?.attempts ?? 1);
     const attemptsMade = Number(job?.attemptsMade ?? 0);
     const willRetry = isRetryableMediaError(err) && attemptsMade + 1 < maxAttempts;
 
     if (willRetry) {
-      // Re-queue in UPLOADED status so the next attempt can acquire CAS lock with a new lease
-      await this.db.mediaAsset.update({
-        where: { id },
+      // CAS check: only release and re-queue if this worker still holds the lease
+      const released = await this.db.mediaAsset.updateMany({
+        where: {
+          id,
+          status: 'PROCESSING',
+          processingLeaseId: leaseId,
+        },
         data: {
           status: 'UPLOADED',
           processingStatus: 'QUEUED',
           processingLeaseId: null,
           processingLeaseUntil: null,
-          processingError: err.message,
+          processingError: safeMessage,
         },
       });
+
+      if (released.count !== 1) {
+        log.warn('media_stale_attempt_discarded', {
+          mediaAssetId: id,
+          leaseId,
+          reason: 'stale retry attempt lost lease',
+        });
+        return;
+      }
+
+      log.warn('media_processing_retry', { mediaAssetId: id, leaseId, error: safeMessage });
       throw err;
     }
 
-    // Terminal failure: mark FAILED and fail any waiting posts atomically
+    // Terminal failure: verify lease ownership before marking FAILED or updating dependent posts
     await this.db.$transaction(async (tx) => {
-      await tx.mediaAsset.update({
-        where: { id },
+      const failed = await tx.mediaAsset.updateMany({
+        where: {
+          id,
+          status: 'PROCESSING',
+          processingLeaseId: leaseId,
+        },
         data: {
           status: 'FAILED',
           processingStatus: 'FAILED',
           processingLeaseId: null,
           processingLeaseUntil: null,
-          processingError: err.message,
+          processingError: safeMessage,
         },
+      });
+
+      if (failed.count !== 1) {
+        log.warn('media_stale_attempt_discarded', {
+          mediaAssetId: id,
+          leaseId,
+          reason: 'stale terminal attempt lost lease',
+        });
+        return;
+      }
+
+      log.error('media_processing_terminal_failure', {
+        mediaAssetId: id,
+        leaseId,
+        error: safeMessage,
       });
 
       await tx.scheduledPost.updateMany({
@@ -133,6 +182,40 @@ export class MediaProcessor {
 
     // Clean return on terminal failure to avoid redundant BullMQ retry storm
     return;
+  }
+
+  private startLeaseHeartbeat(id: string, leaseId: string) {
+    const intervalMs = Number(process.env.MEDIA_LEASE_HEARTBEAT_MS ?? 60000);
+    const leaseMs = Number(process.env.MEDIA_PROCESSING_LEASE_MS ?? 600000);
+
+    const timer = setInterval(() => {
+      void this.db.mediaAsset
+        .updateMany({
+          where: {
+            id,
+            status: 'PROCESSING',
+            processingLeaseId: leaseId,
+          },
+          data: {
+            processingLeaseUntil: new Date(Date.now() + leaseMs),
+          },
+        })
+        .then((res) => {
+          if (res.count === 1) {
+            log.info('media_lease_renewed', { mediaAssetId: id, leaseId });
+          }
+        })
+        .catch((error) => {
+          log.warn('Failed to renew media lease', {
+            mediaAssetId: id,
+            leaseId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+    }, intervalMs);
+
+    timer.unref();
+    return timer;
   }
 
   private async processImage(
@@ -165,20 +248,30 @@ export class MediaProcessor {
             processingError: null,
           },
         });
+        let releasedCount = 0;
         if (res.count === 1) {
-          await releasePostsForValidatedMedia(tx, id);
+          releasedCount = await releasePostsForValidatedMedia(tx, id);
         }
-        return res;
+        return { count: res.count, releasedCount };
       });
 
       if (updated.count !== 1) {
-        log.warn('Discarding stale image processing attempt: lease expired or superseded', {
+        log.warn('media_stale_attempt_discarded', {
           mediaAssetId: id,
           leaseId,
+          reason: 'lease expired or superseded during image validation',
+        });
+        return;
+      }
+
+      if (updated.releasedCount > 0) {
+        log.info('media_waiting_posts_released', {
+          mediaAssetId: id,
+          releasedCount: updated.releasedCount,
         });
       }
     } catch (err: any) {
-      await this.handleProcessingFailure(id, err, job);
+      await this.handleProcessingFailure(id, leaseId, err, job);
     }
   }
 
@@ -197,6 +290,8 @@ export class MediaProcessor {
 
     const processedKey = `workspaces/${workspaceId}/media/${id}/processed/video.mp4`;
     const thumbKey = `workspaces/${workspaceId}/media/${id}/processed/thumb.webp`;
+
+    const heartbeat = this.startLeaseHeartbeat(id, leaseId);
 
     try {
       log.info('Downloading raw video from R2', { mediaAssetId: id, rawKey });
@@ -248,24 +343,34 @@ export class MediaProcessor {
             processingError: null,
           },
         });
+        let releasedCount = 0;
         if (res.count === 1) {
-          await releasePostsForValidatedMedia(tx, id);
+          releasedCount = await releasePostsForValidatedMedia(tx, id);
         }
-        return res;
+        return { count: res.count, releasedCount };
       });
 
       if (updated.count !== 1) {
-        log.warn('Discarding stale media processing attempt: lease expired or superseded', {
+        log.warn('media_stale_attempt_discarded', {
           mediaAssetId: id,
           leaseId,
+          reason: 'lease expired or superseded during video validation',
         });
         return;
       }
 
+      if (updated.releasedCount > 0) {
+        log.info('media_waiting_posts_released', {
+          mediaAssetId: id,
+          releasedCount: updated.releasedCount,
+        });
+      }
+
       log.info('Video successfully processed and marked VALIDATED', { mediaAssetId: id });
     } catch (err: any) {
-      await this.handleProcessingFailure(id, err, job);
+      await this.handleProcessingFailure(id, leaseId, err, job);
     } finally {
+      clearInterval(heartbeat);
       await fs.promises.rm(attemptDir, { recursive: true, force: true }).catch(() => {});
     }
   }

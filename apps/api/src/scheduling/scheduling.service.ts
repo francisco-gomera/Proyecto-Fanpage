@@ -21,49 +21,9 @@ export class SchedulingService implements OnModuleDestroy {
     }
   }
 
-  async enqueue(postId: string, revision: number, scheduledFor: Date | null) {
-    const delay = Math.max(0, (scheduledFor?.getTime() ?? Date.now()) - Date.now());
-    const existingJob = await this.queue.getJob(jobIds.publish(postId, revision));
-    if (existingJob) {
-      await existingJob.remove().catch(() => {});
-    }
-    await this.queue.add(
-      'publish-media',
-      { version: 1, postId, revision },
-      {
-        jobId: jobIds.publish(postId, revision),
-        delay,
-        priority: 1,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 8000 },
-        removeOnComplete: { age: 86400, count: 1000 },
-        removeOnFail: { age: 86400, count: 1000 },
-      },
-    );
-  }
-
   async cancel(postId: string, revision: number) {
     const job = await this.queue.getJob(jobIds.publish(postId, revision));
     if (job) await job.remove().catch(() => {});
-  }
-
-  async enqueueComment(postId: string, revision: number) {
-    const existingJob = await this.queue.getJob(jobIds.comment(postId, revision));
-    if (existingJob) {
-      await existingJob.remove().catch(() => {});
-    }
-    await this.queue.add(
-      'publish-first-comment',
-      { version: 1, postId, revision },
-      {
-        jobId: jobIds.comment(postId, revision),
-        priority: 3,
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
-        removeOnComplete: { age: 86400, count: 1000 },
-        removeOnFail: { age: 86400, count: 1000 },
-      },
-    );
   }
 
   async onModuleDestroy() {

@@ -52,6 +52,13 @@ function decodeBody(buffer: Buffer, encodingHeader: string | null): Buffer {
 async function parseJsonResponse<T>(response: Response): Promise<T> {
   const arrayBuffer = await response.arrayBuffer();
   const rawBuffer = Buffer.from(arrayBuffer);
+
+  try {
+    return JSON.parse(rawBuffer.toString('utf8')) as T;
+  } catch {
+    // fallback defensivo si el body requiere descompresión manual
+  }
+
   const encoding = response.headers.get('content-encoding');
   let decodedBuffer: Buffer;
 
