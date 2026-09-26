@@ -11,7 +11,7 @@ setGlobalDispatcher(
 );
 import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');
-import { parseServerEnv } from '@fanpage/config';
+import { parseWorkerEnv } from '@fanpage/config';
 import { PrismaClient, ensureOutboxEvent, releasePostsForValidatedMedia } from '@fanpage/database';
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
@@ -27,7 +27,7 @@ import {
 } from './queue-recovery';
 
 async function bootstrap() {
-  parseServerEnv(process.env);
+  parseWorkerEnv(process.env);
   const workerLogger = new StructuredLogger({ context: 'Worker' });
   const db = new PrismaClient();
   const connection = new IORedis(process.env.REDIS_URL!, { maxRetriesPerRequest: null });
