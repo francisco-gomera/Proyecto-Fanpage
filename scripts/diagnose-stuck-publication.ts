@@ -44,7 +44,7 @@ async function main() {
           select: {
             id: true,
             name: true,
-            status: true,
+            accessStatus: true,
           },
         },
       },
