@@ -148,7 +148,12 @@ export class MediaProcessor {
         return;
       }
 
-      log.warn('media_processing_retry', { mediaAssetId: id, leaseId, generation, error: safeMessage });
+      log.warn('media_processing_retry', {
+        mediaAssetId: id,
+        leaseId,
+        generation,
+        error: safeMessage,
+      });
       throw err;
     }
 

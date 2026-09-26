@@ -215,15 +215,7 @@ export default function Calendar() {
     } else {
       const dayOfWeek = (currentDate.getDay() + 6) % 7;
       const from = new Date(year, month, currentDate.getDate() - dayOfWeek, 0, 0, 0, 0);
-      const to = new Date(
-        from.getFullYear(),
-        from.getMonth(),
-        from.getDate() + 6,
-        23,
-        59,
-        59,
-        999,
-      );
+      const to = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 6, 23, 59, 59, 999);
       return { from, to };
     }
   }, [currentDate, viewMode]);

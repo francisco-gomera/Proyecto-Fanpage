@@ -25,7 +25,9 @@ async function main() {
 
   console.log(`\n======================================================`);
   console.log(`🛠️ REPARACIÓN SEGURA DE PUBLICACIONES`);
-  console.log(`Modo: ${dryRun ? 'DRY-RUN (simulación, sin cambios)' : 'APPLY (modificaciones activadas)'}`);
+  console.log(
+    `Modo: ${dryRun ? 'DRY-RUN (simulación, sin cambios)' : 'APPLY (modificaciones activadas)'}`,
+  );
   if (filterPostId) console.log(`Filtro: solo post ${filterPostId}`);
   console.log(`======================================================\n`);
 
@@ -40,13 +42,7 @@ async function main() {
       ? { id: filterPostId }
       : {
           status: {
-            in: [
-              'WAITING_MEDIA',
-              'QUEUED',
-              'PUBLISHING',
-              'PROCESSING_MEDIA',
-              'PUBLISH_UNKNOWN',
-            ],
+            in: ['WAITING_MEDIA', 'QUEUED', 'PUBLISHING', 'PROCESSING_MEDIA', 'PUBLISH_UNKNOWN'],
           },
         };
 
@@ -68,11 +64,15 @@ async function main() {
       const now = new Date();
       const media = post.mediaAsset;
 
-      console.log(`[#${scanned}] Evaluando Post ${post.id} (Estado: ${post.status}, Revision: ${post.revision}, Media: ${media ? `${media.id} [${media.status}]` : 'Ninguno'})`);
+      console.log(
+        `[#${scanned}] Evaluando Post ${post.id} (Estado: ${post.status}, Revision: ${post.revision}, Media: ${media ? `${media.id} [${media.status}]` : 'Ninguno'})`,
+      );
 
       // 1. WAITING_MEDIA + VALIDATED
       if (post.status === 'WAITING_MEDIA' && media?.status === 'VALIDATED') {
-        console.log(`  -> CASO 1: Post WAITING_MEDIA pero Media ya VALIDATED. Liberando post a QUEUED...`);
+        console.log(
+          `  -> CASO 1: Post WAITING_MEDIA pero Media ya VALIDATED. Liberando post a QUEUED...`,
+        );
         actionsTaken++;
         if (!dryRun) {
           await db.$transaction(async (tx) => {
@@ -100,7 +100,9 @@ async function main() {
           });
           console.log(`  ✅ [APPLY] Post ${post.id} puesto en QUEUED y encolado POST_PUBLISH`);
         } else {
-          console.log(`  🔍 [DRY-RUN] Se pondría el post ${post.id} en QUEUED y se encolaría POST_PUBLISH`);
+          console.log(
+            `  🔍 [DRY-RUN] Se pondría el post ${post.id} en QUEUED y se encolaría POST_PUBLISH`,
+          );
         }
         continue;
       }
@@ -112,7 +114,9 @@ async function main() {
         const state = job ? await job.getState() : 'missing';
 
         if (state === 'missing' || state === 'completed' || state === 'failed') {
-          console.log(`  -> CASO 2: Media ${media.id} en UPLOADED pero job BullMQ está ${state}. Incrementando generación a ${media.processingGeneration + 1}...`);
+          console.log(
+            `  -> CASO 2: Media ${media.id} en UPLOADED pero job BullMQ está ${state}. Incrementando generación a ${media.processingGeneration + 1}...`,
+          );
           actionsTaken++;
           if (!dryRun) {
             await db.$transaction(async (tx) => {
@@ -139,9 +143,13 @@ async function main() {
                 scheduledFor: now,
               });
             });
-            console.log(`  ✅ [APPLY] Media ${media.id} incrementado a gen ${media.processingGeneration + 1} y encolado MEDIA_PROCESS`);
+            console.log(
+              `  ✅ [APPLY] Media ${media.id} incrementado a gen ${media.processingGeneration + 1} y encolado MEDIA_PROCESS`,
+            );
           } else {
-            console.log(`  🔍 [DRY-RUN] Se incrementaría generación a ${media.processingGeneration + 1} y se crearía outbox MEDIA_PROCESS`);
+            console.log(
+              `  🔍 [DRY-RUN] Se incrementaría generación a ${media.processingGeneration + 1} y se crearía outbox MEDIA_PROCESS`,
+            );
           }
           continue;
         } else {
@@ -152,8 +160,14 @@ async function main() {
       }
 
       // 3. PROCESSING + lease expirado
-      if (media?.status === 'PROCESSING' && media.processingLeaseUntil && media.processingLeaseUntil < now) {
-        console.log(`  -> CASO 3: Media ${media.id} con lease expirado (${media.processingLeaseUntil.toISOString()}). Recuperando a UPLOADED con nueva generación...`);
+      if (
+        media?.status === 'PROCESSING' &&
+        media.processingLeaseUntil &&
+        media.processingLeaseUntil < now
+      ) {
+        console.log(
+          `  -> CASO 3: Media ${media.id} con lease expirado (${media.processingLeaseUntil.toISOString()}). Recuperando a UPLOADED con nueva generación...`,
+        );
         actionsTaken++;
         if (!dryRun) {
           await db.$transaction(async (tx) => {
@@ -181,9 +195,13 @@ async function main() {
               scheduledFor: now,
             });
           });
-          console.log(`  ✅ [APPLY] Media ${media.id} restaurado a UPLOADED gen ${media.processingGeneration + 1}`);
+          console.log(
+            `  ✅ [APPLY] Media ${media.id} restaurado a UPLOADED gen ${media.processingGeneration + 1}`,
+          );
         } else {
-          console.log(`  🔍 [DRY-RUN] Se restauraría a UPLOADED con gen ${media.processingGeneration + 1}`);
+          console.log(
+            `  🔍 [DRY-RUN] Se restauraría a UPLOADED con gen ${media.processingGeneration + 1}`,
+          );
         }
         continue;
       }
@@ -195,7 +213,9 @@ async function main() {
         const state = publishJob ? await publishJob.getState() : 'missing';
 
         if (state === 'missing' || state === 'completed' || state === 'failed') {
-          console.log(`  -> CASO 4: Post en QUEUED pero job publish está ${state}. Re-encolando POST_PUBLISH...`);
+          console.log(
+            `  -> CASO 4: Post en QUEUED pero job publish está ${state}. Re-encolando POST_PUBLISH...`,
+          );
           actionsTaken++;
           if (!dryRun) {
             await db.$transaction(async (tx) => {
@@ -225,9 +245,13 @@ async function main() {
       }
 
       // 5. PUBLISHING > 2 min sin facebookObjectId -> PUBLISH_UNKNOWN + reconciliar
-      const publishingAgeMs = post.publishingStartedAt ? now.getTime() - post.publishingStartedAt.getTime() : 0;
+      const publishingAgeMs = post.publishingStartedAt
+        ? now.getTime() - post.publishingStartedAt.getTime()
+        : 0;
       if (post.status === 'PUBLISHING' && publishingAgeMs > 120_000) {
-        console.log(`  -> CASO 5: Post en PUBLISHING por más de 2 min (${Math.round(publishingAgeMs / 1000)}s). Moviendo a PUBLISH_UNKNOWN para reconciliar sin re-postear ciegamente...`);
+        console.log(
+          `  -> CASO 5: Post en PUBLISHING por más de 2 min (${Math.round(publishingAgeMs / 1000)}s). Moviendo a PUBLISH_UNKNOWN para reconciliar sin re-postear ciegamente...`,
+        );
         actionsTaken++;
         if (!dryRun) {
           await db.scheduledPost.update({
@@ -235,7 +259,8 @@ async function main() {
             data: {
               status: 'PUBLISH_UNKNOWN',
               lastErrorCode: 'PUBLISH_STALLED',
-              lastErrorMessage: 'La publicación superó el tiempo máximo de espera. Verificando estado en Facebook...',
+              lastErrorMessage:
+                'La publicación superó el tiempo máximo de espera. Verificando estado en Facebook...',
               lastProgressAt: now,
             },
           });
@@ -249,11 +274,15 @@ async function main() {
       // 6. PROCESSING_MEDIA -> GET Meta status check
       if (post.status === 'PROCESSING_MEDIA') {
         if (!post.facebookObjectId) {
-          console.log(`  ⚠️ Post en PROCESSING_MEDIA pero sin facebookObjectId. Requiere revisión manual.`);
+          console.log(
+            `  ⚠️ Post en PROCESSING_MEDIA pero sin facebookObjectId. Requiere revisión manual.`,
+          );
           skipped++;
           continue;
         }
-        console.log(`  -> CASO 6: Post en PROCESSING_MEDIA con facebookObjectId=${post.facebookObjectId}. Encolando POST_MEDIA_CHECK...`);
+        console.log(
+          `  -> CASO 6: Post en PROCESSING_MEDIA con facebookObjectId=${post.facebookObjectId}. Encolando POST_MEDIA_CHECK...`,
+        );
         actionsTaken++;
         if (!dryRun) {
           await db.$transaction(async (tx) => {
@@ -286,7 +315,9 @@ async function main() {
     }
 
     console.log(`\n======================================================`);
-    console.log(`[Resumen] Escaneados: ${scanned}, Acciones: ${actionsTaken}, Ignorados: ${skipped}`);
+    console.log(
+      `[Resumen] Escaneados: ${scanned}, Acciones: ${actionsTaken}, Ignorados: ${skipped}`,
+    );
     console.log(`======================================================\n`);
   } catch (err: any) {
     console.error('Error durante ejecución de reparación:', err);

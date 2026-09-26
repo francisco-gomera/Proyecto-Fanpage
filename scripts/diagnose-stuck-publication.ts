@@ -93,7 +93,10 @@ async function main() {
       });
 
       // BullMQ Media Job
-      const mediaJobId = jobIds.processMedia(post.mediaAsset.id, post.mediaAsset.processingGeneration);
+      const mediaJobId = jobIds.processMedia(
+        post.mediaAsset.id,
+        post.mediaAsset.processingGeneration,
+      );
       const mediaJob = await mediaQueue.getJob(mediaJobId);
       console.log('\n⚡ BULLMQ MEDIA JOB:');
       if (mediaJob) {

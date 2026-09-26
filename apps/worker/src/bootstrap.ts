@@ -12,11 +12,7 @@ setGlobalDispatcher(
 import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');
 import { parseServerEnv } from '@fanpage/config';
-import {
-  PrismaClient,
-  ensureOutboxEvent,
-  releasePostsForValidatedMedia,
-} from '@fanpage/database';
+import { PrismaClient, ensureOutboxEvent, releasePostsForValidatedMedia } from '@fanpage/database';
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import type { PublishMediaJobV1, ProcessMediaJob } from '@fanpage/contracts';

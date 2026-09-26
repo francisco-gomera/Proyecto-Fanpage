@@ -153,7 +153,8 @@ export default function Detail() {
           <div>
             <strong>Facebook está tardando más de lo habitual en procesar el vídeo.</strong>
             <p style={{ margin: '4px 0 0 0', fontSize: '0.875rem' }}>
-              El archivo ya fue transferido a Facebook y sus servidores lo están codificando. El sistema continúa verificando automáticamente el estado.
+              El archivo ya fue transferido a Facebook y sus servidores lo están codificando. El
+              sistema continúa verificando automáticamente el estado.
             </p>
           </div>
         </div>
@@ -415,12 +416,9 @@ export default function Detail() {
                     display: 'flex',
                     alignItems: 'center',
                     gap: 8,
-                    color: [
-                      'PUBLISHING',
-                      'PROCESSING_MEDIA',
-                      'PUBLISHED',
-                      'COMPLETED',
-                    ].includes(post.status)
+                    color: ['PUBLISHING', 'PROCESSING_MEDIA', 'PUBLISHED', 'COMPLETED'].includes(
+                      post.status,
+                    )
                       ? '#166534'
                       : post.status === 'QUEUED'
                         ? '#2563eb'
@@ -429,12 +427,9 @@ export default function Detail() {
                   }}
                 >
                   <span>
-                    {[
-                      'PUBLISHING',
-                      'PROCESSING_MEDIA',
-                      'PUBLISHED',
-                      'COMPLETED',
-                    ].includes(post.status)
+                    {['PUBLISHING', 'PROCESSING_MEDIA', 'PUBLISHED', 'COMPLETED'].includes(
+                      post.status,
+                    )
                       ? '✓'
                       : post.status === 'QUEUED'
                         ? '●'
@@ -449,11 +444,7 @@ export default function Detail() {
                     display: 'flex',
                     alignItems: 'center',
                     gap: 8,
-                    color: [
-                      'PROCESSING_MEDIA',
-                      'PUBLISHED',
-                      'COMPLETED',
-                    ].includes(post.status)
+                    color: ['PROCESSING_MEDIA', 'PUBLISHED', 'COMPLETED'].includes(post.status)
                       ? '#166534'
                       : post.status === 'PUBLISHING'
                         ? '#2563eb'
@@ -462,20 +453,11 @@ export default function Detail() {
                           : post.status === 'PUBLISH_FAILED'
                             ? '#dc2626'
                             : '#64748b',
-                    fontWeight: [
-                      'PUBLISHING',
-                      'PUBLISH_UNKNOWN',
-                    ].includes(post.status)
-                      ? 700
-                      : 500,
+                    fontWeight: ['PUBLISHING', 'PUBLISH_UNKNOWN'].includes(post.status) ? 700 : 500,
                   }}
                 >
                   <span>
-                    {[
-                      'PROCESSING_MEDIA',
-                      'PUBLISHED',
-                      'COMPLETED',
-                    ].includes(post.status)
+                    {['PROCESSING_MEDIA', 'PUBLISHED', 'COMPLETED'].includes(post.status)
                       ? '✓'
                       : post.status === 'PUBLISHING'
                         ? '●'
@@ -520,9 +502,7 @@ export default function Detail() {
                     display: 'flex',
                     alignItems: 'center',
                     gap: 8,
-                    color: ['PUBLISHED', 'COMPLETED'].includes(post.status)
-                      ? '#166534'
-                      : '#64748b',
+                    color: ['PUBLISHED', 'COMPLETED'].includes(post.status) ? '#166534' : '#64748b',
                     fontWeight: post.status === 'PUBLISHED' ? 700 : 500,
                   }}
                 >

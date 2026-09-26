@@ -75,9 +75,10 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
     if (!nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const endpoint = mode === 'history'
-        ? `/posts/history?limit=50&cursor=${encodeURIComponent(nextCursor)}`
-        : `/posts?limit=50&cursor=${encodeURIComponent(nextCursor)}`;
+      const endpoint =
+        mode === 'history'
+          ? `/posts/history?limit=50&cursor=${encodeURIComponent(nextCursor)}`
+          : `/posts?limit=50&cursor=${encodeURIComponent(nextCursor)}`;
       const res = await api<HistoryResponse>(endpoint);
       setPosts((prev) => [...prev, ...res.data]);
       setNextCursor(res.nextCursor);
@@ -120,7 +121,9 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
 
   const rawShown =
     mode === 'history'
-      ? posts.filter((p) => ['COMPLETED', 'PUBLISHED', 'PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status))
+      ? posts.filter((p) =>
+          ['COMPLETED', 'PUBLISHED', 'PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status),
+        )
       : posts;
 
   const groupedShown = useMemo(() => {
@@ -335,7 +338,9 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
                           }}
                           title={`Estado: ${pg.status}`}
                         >
-                          <span style={{ fontSize: '10px' }}>{isOk ? '✓' : isErr ? '⚠️' : '🕒'}</span>
+                          <span style={{ fontSize: '10px' }}>
+                            {isOk ? '✓' : isErr ? '⚠️' : '🕒'}
+                          </span>
                           <span>{pg.name}</span>
                           {pg.permalink && (
                             <a
@@ -375,7 +380,9 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
                 </p>
 
                 {/* TIMESTAMP */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: '0.78rem' }}>
+                <div
+                  style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: '0.78rem' }}
+                >
                   <span className="muted">
                     {p.publishedAt
                       ? `Publicada el ${new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(p.publishedAt))}`
