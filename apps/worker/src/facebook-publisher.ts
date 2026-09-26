@@ -1,6 +1,6 @@
 import zlib from 'node:zlib';
 import { createHmac } from 'node:crypto';
-import { classifyMetaError } from '@fanpage/contracts';
+import { classifyMetaError, normalizeFacebookPermalink } from '@fanpage/contracts';
 
 export type PublishedObject = {
   objectId: string;
@@ -36,7 +36,8 @@ export interface FacebookPublisher {
     token: string;
     type: 'IMAGE' | 'VIDEO';
     message: string;
-  }): Promise<PublishedObject | null>;
+    attemptStartedAt?: Date;
+  }): Promise<(PublishedObject & { ambiguous?: false }) | { ambiguous: true } | null>;
 }
 
 function decodeBody(buffer: Buffer, encodingHeader: string | null): Buffer {
@@ -304,7 +305,7 @@ export class MetaFacebookPublisher implements FacebookPublisher {
       `${i.objectId}?fields=permalink_url`,
       i.token,
     );
-    return r.permalink_url ?? null;
+    return normalizeFacebookPermalink(r.permalink_url);
   }
 
   async reconcilePublishedPost(i: {
@@ -312,23 +313,40 @@ export class MetaFacebookPublisher implements FacebookPublisher {
     token: string;
     type: 'IMAGE' | 'VIDEO';
     message: string;
-  }): Promise<PublishedObject | null> {
+    attemptStartedAt?: Date;
+  }): Promise<(PublishedObject & { ambiguous?: false }) | { ambiguous: true } | null> {
     try {
       const trimmedTarget = i.message.trim();
+      const attemptTime = i.attemptStartedAt ? i.attemptStartedAt.getTime() : Date.now();
+      const minTime = attemptTime - 60_000;
+      const maxTime = attemptTime + 5 * 60_000;
+
+      const isWithinWindow = (createdTimeStr?: string) => {
+        if (!createdTimeStr || !i.attemptStartedAt) return true;
+        const t = new Date(createdTimeStr).getTime();
+        return !isNaN(t) && t >= minTime && t <= maxTime;
+      };
 
       if (i.type === 'IMAGE') {
         const feed = await this.call<{
           data?: Array<{ id: string; message?: string; created_time?: string }>;
-        }>(`${i.pageId}/feed?fields=id,message,created_time&limit=10`, i.token);
+        }>(`${i.pageId}/feed?fields=id,message,created_time&limit=25`, i.token);
 
         if (feed.data?.length) {
-          const match = feed.data.find(
-            (p) => (p.message ?? '').trim() === trimmedTarget && trimmedTarget.length > 0,
+          const matches = feed.data.filter(
+            (p) =>
+              (p.message ?? '').trim() === trimmedTarget &&
+              trimmedTarget.length > 0 &&
+              isWithinWindow(p.created_time),
           );
-          if (match) {
+          if (matches.length > 1) {
+            return { ambiguous: true };
+          }
+          const first = matches[0];
+          if (matches.length === 1 && first) {
             return {
-              objectId: match.id,
-              postId: match.id,
+              objectId: first.id,
+              postId: first.id,
               processingRequired: false,
             };
           }
@@ -341,16 +359,23 @@ export class MetaFacebookPublisher implements FacebookPublisher {
             status?: { video_status?: string };
             created_time?: string;
           }>;
-        }>(`${i.pageId}/videos?fields=id,description,status,created_time&limit=10`, i.token);
+        }>(`${i.pageId}/videos?fields=id,description,status,created_time&limit=25`, i.token);
 
         if (videos.data?.length) {
-          const match = videos.data.find(
-            (v) => (v.description ?? '').trim() === trimmedTarget && trimmedTarget.length > 0,
+          const matches = videos.data.filter(
+            (v) =>
+              (v.description ?? '').trim() === trimmedTarget &&
+              trimmedTarget.length > 0 &&
+              isWithinWindow(v.created_time),
           );
-          if (match) {
-            const isReady = match.status?.video_status?.toLowerCase() === 'ready';
+          if (matches.length > 1) {
+            return { ambiguous: true };
+          }
+          const first = matches[0];
+          if (matches.length === 1 && first) {
+            const isReady = first.status?.video_status?.toLowerCase() === 'ready';
             return {
-              objectId: match.id,
+              objectId: first.id,
               processingRequired: !isReady,
             };
           }

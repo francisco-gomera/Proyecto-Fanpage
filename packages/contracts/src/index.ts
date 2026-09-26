@@ -252,6 +252,41 @@ export function classifyMetaError(params: {
   };
 }
 
+export function normalizeFacebookPermalink(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let value = raw.trim();
+  if (!value) return null;
+
+  if (value.startsWith('/')) {
+    value = `https://www.facebook.com${value}`;
+  }
+
+  if (/^(?:www\.)?facebook\.com\//i.test(value)) {
+    value = `https://${value}`;
+  }
+
+  if (/^fb\.watch\//i.test(value)) {
+    value = `https://${value}`;
+  }
+
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:') {
+      return null;
+    }
+
+    const host = url.hostname.toLowerCase();
+    const allowed =
+      host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'fb.watch';
+
+    if (!allowed) return null;
+
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 export const outboxEventStatuses = ['PENDING', 'PROCESSING', 'PUBLISHED', 'FAILED'] as const;
 export type OutboxEventStatus = (typeof outboxEventStatuses)[number];
 
@@ -261,6 +296,7 @@ export const outboxEventTypes = [
   'POST_CANCEL',
   'MEDIA_PROCESS',
   'POST_MEDIA_CHECK',
+  'MEDIA_CLEANUP',
 ] as const;
 export type OutboxEventType = (typeof outboxEventTypes)[number];
 
@@ -292,12 +328,21 @@ export interface PostMediaCheckPayload {
   round: number;
 }
 
+export interface MediaCleanupPayload {
+  mediaAssetId: string;
+  rawKey?: string | null;
+  processedKey?: string | null;
+  thumbnailKey?: string | null;
+  deleteThumbnail?: boolean;
+}
+
 export type OutboxPayload =
   | PostPublishPayload
   | PostCommentPayload
   | PostCancelPayload
   | MediaProcessPayload
-  | PostMediaCheckPayload;
+  | PostMediaCheckPayload
+  | MediaCleanupPayload;
 
 export const jobIds = {
   processMedia: (mediaAssetId: string, generation?: number) =>
@@ -310,6 +355,7 @@ export const jobIds = {
   comment: (postId: string, revision: number) => `comment-${postId}-${revision}`,
   metaCheck: (postId: string, revision: number, round: number) =>
     `meta-check-${postId}-${revision}-${round}`,
+  mediaCleanup: (mediaAssetId: string) => `media-cleanup-${mediaAssetId}`,
 };
 
 export const outboxKeys = {
@@ -322,6 +368,7 @@ export const outboxKeys = {
       : `media-process:${mediaAssetId}`,
   metaCheck: (postId: string, revision: number, round: number) =>
     `post-media-check:${postId}:rev:${revision}:round:${round}`,
+  mediaCleanup: (mediaAssetId: string) => `media-cleanup:${mediaAssetId}`,
 };
 
 export function nextMetaCheckDelayMs(elapsedMs: number): number {

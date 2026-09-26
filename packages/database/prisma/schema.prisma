@@ -99,6 +99,11 @@ enum AttemptStatus {
   RETRYING
 }
 
+enum FailureResolution {
+  NONE
+  IGNORED
+}
+
 model User {
   id                    String            @id @default(cuid())
   email                 String?           @unique
@@ -316,6 +321,9 @@ model ScheduledPost {
   commentPublishedAt      DateTime?
   lastErrorCode           String?
   lastErrorMessage        String?
+  failureResolution       FailureResolution    @default(NONE)
+  failureResolvedAt       DateTime?
+  failureResolvedByUserId String?
   cancelledAt             DateTime?
   createdAt               DateTime             @default(now())
   updatedAt               DateTime             @updatedAt

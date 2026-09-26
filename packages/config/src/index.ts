@@ -82,6 +82,74 @@ export const serverEnvSchema = z
   .refine((data) => data.MEDIA_LEASE_HEARTBEAT_MS < data.MEDIA_PROCESSING_LEASE_MS, {
     message: 'MEDIA_LEASE_HEARTBEAT_MS must be less than MEDIA_PROCESSING_LEASE_MS',
     path: ['MEDIA_LEASE_HEARTBEAT_MS'],
+  })
+  .superRefine((data, ctx) => {
+    if (data.NODE_ENV === 'production') {
+      if (
+        data.SESSION_SECRET === '00000000000000000000000000000000' ||
+        data.SESSION_SECRET.toLowerCase().includes('placeholder')
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['SESSION_SECRET'],
+          message: 'SESSION_SECRET must not be a placeholder in production',
+        });
+      }
+      if (data.META_APP_ID === 'none' || !data.META_APP_ID.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['META_APP_ID'],
+          message: 'META_APP_ID cannot be "none" in production',
+        });
+      }
+      if (data.META_APP_SECRET === 'none' || !data.META_APP_SECRET.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['META_APP_SECRET'],
+          message: 'META_APP_SECRET cannot be "none" in production',
+        });
+      }
+      if (data.META_LOGIN_CONFIGURATION_ID === 'none' || !data.META_LOGIN_CONFIGURATION_ID.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['META_LOGIN_CONFIGURATION_ID'],
+          message: 'META_LOGIN_CONFIGURATION_ID cannot be "none" in production',
+        });
+      }
+
+      const origins = getAllowedOrigins(data);
+      for (const origin of origins) {
+        if (/localhost|127\.0\.0\.1/i.test(origin)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['WEB_URL'],
+            message: `WEB_URL/ALLOWED_ORIGINS cannot contain localhost in production: ${origin}`,
+          });
+        }
+        if (!origin.startsWith('https://')) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['WEB_URL'],
+            message: `Production origins must use HTTPS: ${origin}`,
+          });
+        }
+      }
+
+      if (/localhost|127\.0\.0\.1/i.test(data.API_URL)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['API_URL'],
+          message: 'API_URL cannot contain localhost in production',
+        });
+      }
+      if (!data.API_URL.startsWith('https://')) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['API_URL'],
+          message: 'API_URL must use HTTPS in production',
+        });
+      }
+    }
   });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
@@ -90,7 +158,10 @@ export const parseServerEnv = (env: NodeJS.ProcessEnv): ServerEnv => {
   return serverEnvSchema.parse(env);
 };
 
-export function getAllowedOrigins(env: { WEB_URL: string; ALLOWED_ORIGINS?: string }): string[] {
+export function getAllowedOrigins(env: {
+  WEB_URL: string;
+  ALLOWED_ORIGINS?: string | undefined;
+}): string[] {
   const list = [
     ...env.WEB_URL.split(','),
     ...(env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',') : []),

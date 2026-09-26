@@ -5,6 +5,24 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '../../../components/app-shell';
 import { api } from '../../../lib/api';
+import { FacebookExternalLink } from '../../../components/facebook-external-link';
+
+function isActivePost(p: any): boolean {
+  if (!p) return false;
+  const activeStatuses = [
+    'WAITING_MEDIA',
+    'QUEUED',
+    'PUBLISHING',
+    'PUBLISH_UNKNOWN',
+    'PROCESSING_MEDIA',
+    'COMMENT_PENDING',
+  ];
+  if (activeStatuses.includes(p.status)) return true;
+  if (p.relatedPosts && Array.isArray(p.relatedPosts)) {
+    return p.relatedPosts.some((rel: any) => activeStatuses.includes(rel.status));
+  }
+  return false;
+}
 
 export default function Detail() {
   const { id } = useParams<{ id: string }>();
@@ -12,12 +30,18 @@ export default function Detail() {
   const [error, setError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
   const [pendingIds, setPendingIds] = useState<string[]>([]);
+  const [showRetryAllModal, setShowRetryAllModal] = useState(false);
+  const [showIgnoreAllModal, setShowIgnoreAllModal] = useState(false);
+  const [isBulkOperating, setIsBulkOperating] = useState(false);
 
   async function load() {
     try {
-      setPost(await api(`/posts/${id}`));
+      const data = await api(`/posts/${id}`);
+      setPost(data);
+      return data;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al cargar la publicación');
+      return null;
     }
   }
 
@@ -25,43 +49,30 @@ export default function Detail() {
     void load();
   }, [id]);
 
-  // Adaptive polling for active states (3-5s during 1st min, 10-15s afterwards, stops on terminal states)
+  // Robust polling loop while post or any related post is in active state (FASE 36 & 37)
   useEffect(() => {
-    if (!post) return;
-    const activeStatuses = [
-      'WAITING_MEDIA',
-      'QUEUED',
-      'PUBLISHING',
-      'PUBLISH_UNKNOWN',
-      'PROCESSING_MEDIA',
-      'COMMENT_PENDING',
-    ];
-    const isAnyActive =
-      activeStatuses.includes(post.status) ||
-      (post.relatedPosts && post.relatedPosts.some((p: any) => activeStatuses.includes(p.status)));
+    let cancelled = false;
+    let timer: NodeJS.Timeout;
+    const startedAt = Date.now();
 
-    if (!isAnyActive) return;
-
-    const startTime = Date.now();
-    let timeoutId: NodeJS.Timeout;
-
-    const scheduleNext = () => {
-      const elapsed = Date.now() - startTime;
-      const delay = elapsed < 60_000 ? 4000 : 12000;
-      timeoutId = setTimeout(async () => {
-        await load();
-      }, delay);
+    const poll = async () => {
+      if (cancelled) return;
+      const fresh = await load();
+      if (cancelled || !isActivePost(fresh)) return;
+      const delay = Date.now() - startedAt < 60_000 ? 4000 : 12000;
+      timer = setTimeout(poll, delay);
     };
 
-    scheduleNext();
+    timer = setTimeout(poll, 4000);
 
     return () => {
-      clearTimeout(timeoutId);
+      cancelled = true;
+      clearTimeout(timer);
     };
-  }, [post?.status, post?.updatedAt, id]);
+  }, [id]);
 
   async function action(name: string, body?: unknown) {
-    if (pendingIds.includes(id)) return;
+    if (isBulkOperating || pendingIds.includes(id)) return;
     setPendingIds((ids) => [...ids, id]);
     setError('');
     try {
@@ -84,7 +95,7 @@ export default function Detail() {
   }
 
   async function actionOnPost(targetPostId: string, name: string) {
-    if (pendingIds.includes(targetPostId)) return;
+    if (isBulkOperating || pendingIds.includes(targetPostId)) return;
     setPendingIds((ids) => [...ids, targetPostId]);
     setError('');
     try {
@@ -108,13 +119,17 @@ export default function Detail() {
     }
   }
 
-  // Identify failed pages in this multi-page post or single post
+  // Identify failed pages in this multi-page post or single post (excluding ignored ones)
   const failedPosts =
     post?.relatedPosts && post.relatedPosts.length > 0
-      ? post.relatedPosts.filter((p: any) =>
-          ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status),
+      ? post.relatedPosts.filter(
+          (p: any) =>
+            ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status) &&
+            (p.failureResolution ?? 'NONE') === 'NONE',
         )
-      : post && ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(post.status)
+      : post &&
+          ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(post.status) &&
+          (post.failureResolution ?? 'NONE') === 'NONE'
         ? [post]
         : [];
 
@@ -198,23 +213,208 @@ export default function Detail() {
         </div>
       )}
 
+      {showRetryAllModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.5)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+          }}
+        >
+          <div
+            className="card"
+            style={{
+              maxWidth: 480,
+              width: '90%',
+              background: '#fff',
+              padding: 24,
+              borderRadius: 12,
+            }}
+          >
+            <h3 style={{ marginTop: 0 }}>
+              Reintentar {failedPosts.length}{' '}
+              {failedPosts.length === 1 ? 'publicación' : 'publicaciones'}
+            </h3>
+            <p style={{ color: '#4b5563', fontSize: '0.9rem', lineHeight: 1.5 }}>
+              Se reintentarán todas las publicaciones y comentarios fallidos que sean seguros.
+              <br />
+              <br />
+              <b>Nota de seguridad:</b> Si algún comentario tiene un fallo de escritura ambigua, se
+              omitirá automáticamente para evitar duplicar el comentario en Facebook.
+            </p>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: 10,
+                marginTop: 20,
+              }}
+            >
+              <button
+                className="btn secondary"
+                onClick={() => setShowRetryAllModal(false)}
+                disabled={isBulkOperating}
+              >
+                Cancelar
+              </button>
+              <button
+                className="btn"
+                disabled={isBulkOperating}
+                onClick={async () => {
+                  setIsBulkOperating(true);
+                  setError('');
+                  try {
+                    const res: any = await api(`/posts/${id}/retry-all`, { method: 'POST' });
+                    setShowRetryAllModal(false);
+                    const parts: string[] = [];
+                    if (res.retriedPublish > 0)
+                      parts.push(`${res.retriedPublish} publicaciones encoladas`);
+                    if (res.retriedComments > 0)
+                      parts.push(`${res.retriedComments} comentarios encolados`);
+                    if (res.waitingForMedia > 0)
+                      parts.push(`${res.waitingForMedia} esperando media`);
+                    if (res.skipped?.length > 0)
+                      parts.push(`${res.skipped.length} omitidas por seguridad`);
+                    setActionNotice(
+                      `Reintento masivo ejecutado: ${parts.length > 0 ? parts.join(', ') : 'sin operaciones pendientes'}.`,
+                    );
+                    await load();
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : 'Error al reintentar todo');
+                  } finally {
+                    setIsBulkOperating(false);
+                  }
+                }}
+              >
+                {isBulkOperating ? 'Reintentando...' : `Reintentar ${failedPosts.length}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showIgnoreAllModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.5)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+          }}
+        >
+          <div
+            className="card"
+            style={{
+              maxWidth: 480,
+              width: '90%',
+              background: '#fff',
+              padding: 24,
+              borderRadius: 12,
+            }}
+          >
+            <h3 style={{ marginTop: 0, color: '#991b1b' }}>Ignorar {failedPosts.length} errores</h3>
+            <p style={{ color: '#4b5563', fontSize: '0.9rem', lineHeight: 1.5 }}>
+              Los posts que ya existen en Facebook <b>NO</b> serán eliminados.
+              <br />
+              <br />
+              Los errores quedarán registrados en el historial como fallos resueltos, pero dejarán
+              de bloquear la limpieza del archivo en Cloudflare R2.
+            </p>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: 10,
+                marginTop: 20,
+              }}
+            >
+              <button
+                className="btn secondary"
+                onClick={() => setShowIgnoreAllModal(false)}
+                disabled={isBulkOperating}
+              >
+                Cancelar
+              </button>
+              <button
+                className="btn danger"
+                disabled={isBulkOperating}
+                onClick={async () => {
+                  setIsBulkOperating(true);
+                  setError('');
+                  try {
+                    const res: any = await api(`/posts/${id}/ignore-all`, { method: 'POST' });
+                    setShowIgnoreAllModal(false);
+                    setActionNotice(
+                      `Se ignoraron ${res.ignoredCount} errores. Ya no bloquean la limpieza del archivo.`,
+                    );
+                    await load();
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : 'Error al ignorar todo');
+                  } finally {
+                    setIsBulkOperating(false);
+                  }
+                }}
+              >
+                {isBulkOperating ? 'Ignorando...' : 'Ignorar errores'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ERROR ALERT BOX WITH RETRY, RECONNECT, IGNORE */}
       {failedPosts.length > 0 && (
         <div
           className="card"
           style={{ border: '1px solid #fca5a5', background: '#fef2f2', marginBottom: 20 }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
-            <span style={{ fontSize: '1.6rem' }}>⚠️</span>
-            <div>
-              <h3 style={{ margin: 0, color: '#991b1b', fontSize: '1.1rem' }}>
-                Publicaciones o comentarios pendientes de resolver ({failedPosts.length}{' '}
-                {failedPosts.length === 1 ? 'Page' : 'Pages'})
-              </h3>
-              <p style={{ margin: 0, fontSize: '0.88rem', color: '#b91c1c' }}>
-                El video se conserva temporalmente en Cloudflare R2 hasta que todas las Pages se
-                publiquen o se ignoren los errores.
-              </p>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              marginBottom: 14,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontSize: '1.6rem' }}>⚠️</span>
+              <div>
+                <h3 style={{ margin: 0, color: '#991b1b', fontSize: '1.1rem' }}>
+                  {failedPosts.length}{' '}
+                  {failedPosts.length === 1 ? 'Page requiere atención' : 'Pages requieren atención'}
+                </h3>
+                <p style={{ margin: 0, fontSize: '0.88rem', color: '#b91c1c' }}>
+                  El video se conserva temporalmente en Cloudflare R2 hasta que todas las Pages se
+                  publiquen o se ignoren los errores.
+                </p>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                className="btn"
+                style={{ background: '#dc2626', color: '#ffffff' }}
+                disabled={isBulkOperating || pendingIds.length > 0}
+                onClick={() => setShowRetryAllModal(true)}
+              >
+                {isBulkOperating ? 'Procesando...' : 'Reintentar todo'}
+              </button>
+              <button
+                className="btn secondary"
+                style={{ background: '#f3f4f6', color: '#374151', borderColor: '#d1d5db' }}
+                disabled={isBulkOperating || pendingIds.length > 0}
+                onClick={() => setShowIgnoreAllModal(true)}
+              >
+                {isBulkOperating ? 'Procesando...' : 'Ignorar todo'}
+              </button>
             </div>
           </div>
 
@@ -639,9 +839,7 @@ export default function Detail() {
                 </button>
               )}
               {post.facebookPermalink && (
-                <a className="btn secondary" href={post.facebookPermalink} target="_blank">
-                  Ver en Facebook ↗
-                </a>
+                <FacebookExternalLink url={post.facebookPermalink} className="btn secondary" />
               )}
             </div>
 
@@ -805,19 +1003,15 @@ export default function Detail() {
                             }}
                           >
                             {isDone && rel.facebookPermalink && (
-                              <a
-                                href={rel.facebookPermalink}
-                                target="_blank"
-                                rel="noreferrer"
+                              <FacebookExternalLink
+                                url={rel.facebookPermalink}
                                 className="btn secondary"
                                 style={{
                                   fontSize: '0.78rem',
                                   padding: '4px 10px',
                                   textDecoration: 'none',
                                 }}
-                              >
-                                Ver en Facebook ↗
-                              </a>
+                              />
                             )}
 
                             {!isCurrent && (
@@ -831,22 +1025,44 @@ export default function Detail() {
                             )}
 
                             <span
-                              className={`badge ${hasError ? 'warn' : ''}`}
+                              className={`badge ${hasError && rel.failureResolution !== 'IGNORED' ? 'warn' : ''}`}
                               style={{
                                 fontSize: '0.75rem',
                                 padding: '3px 9px',
-                                background: isDone ? '#ecfdf5' : hasError ? '#fef2f2' : '#eff6ff',
-                                color: isDone ? '#047857' : hasError ? '#b91c1c' : '#1d4ed8',
-                                border: `1px solid ${isDone ? '#a7f3d0' : hasError ? '#fecaca' : '#bfdbfe'}`,
+                                background: isDone
+                                  ? '#ecfdf5'
+                                  : rel.failureResolution === 'IGNORED'
+                                    ? '#f3f4f6'
+                                    : hasError
+                                      ? '#fef2f2'
+                                      : '#eff6ff',
+                                color: isDone
+                                  ? '#047857'
+                                  : rel.failureResolution === 'IGNORED'
+                                    ? '#4b5563'
+                                    : hasError
+                                      ? '#b91c1c'
+                                      : '#1d4ed8',
+                                border: `1px solid ${
+                                  isDone
+                                    ? '#a7f3d0'
+                                    : rel.failureResolution === 'IGNORED'
+                                      ? '#d1d5db'
+                                      : hasError
+                                        ? '#fecaca'
+                                        : '#bfdbfe'
+                                }`,
                               }}
                             >
                               {isDone
                                 ? '✓ Publicada'
-                                : hasError
-                                  ? '⚠️ Con error'
-                                  : isSched
-                                    ? '🕒 Programada'
-                                    : rel.status}
+                                : rel.failureResolution === 'IGNORED'
+                                  ? '⚠️ Fallido · ignorado'
+                                  : hasError
+                                    ? '⚠️ Con error'
+                                    : isSched
+                                      ? '🕒 Programada'
+                                      : rel.status}
                             </span>
                           </div>
                         </div>

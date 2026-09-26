@@ -75,4 +75,10 @@ export class PostsController {
   @Post(':postId/retry-comment') retryComment(@Req() r: AuthRequest, @Param('postId') id: string) {
     return this.posts.retryComment(r.auth.userId, r.auth.workspaceId, id);
   }
+  @Post(':postId/retry-all') retryAll(@Req() r: AuthRequest, @Param('postId') id: string) {
+    return this.posts.retryAll(r.auth.userId, r.auth.workspaceId, id);
+  }
+  @Post(':postId/ignore-all') ignoreAll(@Req() r: AuthRequest, @Param('postId') id: string) {
+    return this.posts.ignoreAll(r.auth.userId, r.auth.workspaceId, id);
+  }
 }

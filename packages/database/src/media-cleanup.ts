@@ -15,7 +15,7 @@ export type MediaCleanupRecord = {
   rawStorageKey?: string | null;
   processedStorageKey?: string | null;
   thumbnailStorageKey?: string | null;
-  posts: Array<{ id: string; status: string }>;
+  posts: Array<{ id: string; status: string; failureResolution?: string | null }>;
 };
 
 export const PENDING_MEDIA_POST_STATUSES = [
@@ -42,18 +42,19 @@ export function hasPendingPostsForMedia(
 }
 
 export function hasFailedPostsForMedia(
-  posts: Array<{ id: string; status: string }>,
+  posts: Array<{ id: string; status: string; failureResolution?: string | null }>,
   excludePostId?: string,
 ): boolean {
   return posts.some(
     (p) =>
       p.id !== excludePostId &&
-      (FAILED_MEDIA_POST_STATUSES as readonly string[]).includes(p.status),
+      (FAILED_MEDIA_POST_STATUSES as readonly string[]).includes(p.status) &&
+      (p.failureResolution ?? 'NONE') === 'NONE',
   );
 }
 
 export function hasActiveOrCompletedPostsForMedia(
-  posts: Array<{ id: string; status: string }>,
+  posts: Array<{ id: string; status: string; failureResolution?: string | null }>,
   excludePostId?: string,
 ): boolean {
   return posts.some((p) => p.id !== excludePostId && p.status !== 'CANCELLED');

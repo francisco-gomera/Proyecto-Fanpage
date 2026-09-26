@@ -10,6 +10,7 @@ import {
   resolvePreviewKey,
   postCalendarQuerySchema,
   postHistoryQuerySchema,
+  normalizeFacebookPermalink,
 } from '@fanpage/contracts';
 import { logger } from '@fanpage/logger';
 import { OutboxService } from '../outbox/outbox.service';
@@ -371,7 +372,11 @@ export class PostsService {
             }
           }
         }
-        return { ...row, previewUrl };
+        return {
+          ...row,
+          facebookPermalink: normalizeFacebookPermalink(row.facebookPermalink),
+          previewUrl,
+        };
       }),
     );
     return { data: dataWithUrls, nextCursor: hasMore ? data.at(-1)?.id : null };
@@ -487,7 +492,11 @@ export class PostsService {
             }
           }
         }
-        return { ...row, previewUrl };
+        return {
+          ...row,
+          facebookPermalink: normalizeFacebookPermalink(row.facebookPermalink),
+          previewUrl,
+        };
       }),
     );
 
@@ -533,6 +542,9 @@ export class PostsService {
           facebookPermalink: true,
           lastErrorCode: true,
           lastErrorMessage: true,
+          failureResolution: true,
+          failureResolvedAt: true,
+          failureResolvedByUserId: true,
           facebookPage: {
             select: {
               id: true,
@@ -555,6 +567,9 @@ export class PostsService {
           facebookPermalink: true,
           lastErrorCode: true,
           lastErrorMessage: true,
+          failureResolution: true,
+          failureResolvedAt: true,
+          failureResolvedByUserId: true,
           facebookPage: {
             select: {
               id: true,
@@ -568,7 +583,21 @@ export class PostsService {
       });
     }
 
-    return { ...post, previewUrl, relatedPosts, isVideoCleanedUp };
+    const sanitizedPost = {
+      ...post,
+      facebookPermalink: normalizeFacebookPermalink(post.facebookPermalink),
+    };
+    const sanitizedRelated = relatedPosts.map((r) => ({
+      ...r,
+      facebookPermalink: normalizeFacebookPermalink(r.facebookPermalink),
+    }));
+
+    return {
+      ...sanitizedPost,
+      previewUrl,
+      relatedPosts: sanitizedRelated,
+      isVideoCleanedUp,
+    };
   }
   async update(userId: string, workspaceId: string, id: string, input: unknown) {
     const existing = await this.get(workspaceId, id);
@@ -1097,7 +1126,7 @@ export class PostsService {
     try {
       const media = await this.prisma.mediaAsset.findUnique({
         where: { id: mediaAssetId },
-        include: { posts: { select: { id: true, status: true } } },
+        include: { posts: { select: { id: true, status: true, failureResolution: true } } },
       });
 
       if (!media) return;
@@ -1119,24 +1148,303 @@ export class PostsService {
     }
   }
 
-  async ignore(userId: string, workspaceId: string, id: string) {
-    const post = await this.get(workspaceId, id);
-    await this.scheduling.cancel(id, post.revision);
-    const updated = await this.prisma.scheduledPost.update({
-      where: { id },
-      data: {
-        status: 'CANCELLED',
-        cancelledAt: new Date(),
-        lastErrorCode: null,
-        lastErrorMessage: null,
-        revision: { increment: 1 },
-      },
+  private async getPublicationGroup(workspaceId: string, postId: string) {
+    const anchor = await this.prisma.scheduledPost.findFirst({
+      where: { id: postId, workspaceId },
+      include: { mediaAsset: true, facebookPage: true },
     });
-    await this.audit(userId, workspaceId, 'post.ignored', id);
+    if (!anchor) {
+      throw new NotFoundException('Publicación no encontrada');
+    }
+    if (anchor.publicationGroupId) {
+      return this.prisma.scheduledPost.findMany({
+        where: {
+          workspaceId,
+          publicationGroupId: anchor.publicationGroupId,
+        },
+        include: { mediaAsset: true, facebookPage: true },
+      });
+    }
+    return [anchor];
+  }
+
+  async ignore(userId: string, workspaceId: string, id: string) {
+    const post = await this.prisma.scheduledPost.findFirst({
+      where: { id, workspaceId },
+    });
+    if (!post) {
+      throw new NotFoundException('Publicación no encontrada');
+    }
+
+    if (
+      !['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(post.status) ||
+      post.failureResolution !== 'NONE'
+    ) {
+      throw new ConflictException(
+        'Solo se pueden ignorar publicaciones con fallos pendientes (PUBLISH_FAILED o COMMENT_FAILED).',
+      );
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const res = await tx.scheduledPost.updateMany({
+        where: {
+          id,
+          workspaceId,
+          revision: post.revision,
+          status: { in: ['PUBLISH_FAILED', 'COMMENT_FAILED'] },
+          failureResolution: 'NONE',
+        },
+        data: {
+          failureResolution: 'IGNORED',
+          failureResolvedAt: new Date(),
+          failureResolvedByUserId: userId,
+          revision: { increment: 1 },
+        },
+      });
+
+      if (res.count !== 1) {
+        throw new ConflictException('El estado cambió concurrentemente. Actualiza la página.');
+      }
+
+      await this.audit(userId, workspaceId, 'post.ignored', id, tx);
+      return tx.scheduledPost.findUnique({ where: { id } });
+    });
+
+    await this.scheduling.cancel(id, post.revision).catch(() => {});
+
     if (post.mediaAssetId) {
       await this.checkAndCleanupMediaAsset(post.mediaAssetId);
     }
+
     return updated;
+  }
+
+  async retryAll(userId: string, workspaceId: string, postId: string) {
+    const group = await this.getPublicationGroup(workspaceId, postId);
+
+    const candidates = group.filter(
+      (p) =>
+        p.failureResolution === 'NONE' && ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status),
+    );
+
+    let retriedPublish = 0;
+    let retriedComments = 0;
+    let waitingForMedia = 0;
+    const skipped: Array<{ postId: string; reason: string }> = [];
+
+    const outboxEventsToCreate: Array<{
+      dedupeKey: string;
+      eventType: 'POST_PUBLISH' | 'POST_COMMENT';
+      aggregateType: string;
+      aggregateId: string;
+      payload: any;
+      scheduledFor: Date;
+    }> = [];
+
+    const now = new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      for (const post of candidates) {
+        if (post.status === 'PUBLISH_FAILED') {
+          if (post.facebookObjectId !== null) {
+            skipped.push({
+              postId: post.id,
+              reason: 'FACEBOOK_OBJECT_ALREADY_EXISTS',
+            });
+            continue;
+          }
+
+          let mediaStatus: string | null = null;
+          if (post.mediaAssetId) {
+            const media = await tx.mediaAsset.findUnique({
+              where: { id: post.mediaAssetId },
+              select: { status: true },
+            });
+            mediaStatus = media?.status ?? null;
+          }
+
+          if (mediaStatus === 'FAILED') {
+            skipped.push({
+              postId: post.id,
+              reason: 'MEDIA_PROCESSING_FAILED',
+            });
+            continue;
+          }
+
+          const isMediaReady = !post.mediaAssetId || mediaStatus === 'VALIDATED';
+          const nextRevision = post.revision + 1;
+
+          if (isMediaReady) {
+            await tx.scheduledPost.updateMany({
+              where: {
+                id: post.id,
+                workspaceId,
+                revision: post.revision,
+                status: 'PUBLISH_FAILED',
+              },
+              data: {
+                status: 'QUEUED',
+                revision: { increment: 1 },
+                lastErrorCode: null,
+                lastErrorMessage: null,
+                failureResolution: 'NONE',
+                publishRequestedAt: now,
+                lastProgressAt: now,
+              },
+            });
+
+            outboxEventsToCreate.push({
+              dedupeKey: outboxKeys.publish(post.id, nextRevision),
+              eventType: 'POST_PUBLISH',
+              aggregateType: 'ScheduledPost',
+              aggregateId: post.id,
+              payload: { postId: post.id, revision: nextRevision, scheduledFor: null },
+              scheduledFor: now,
+            });
+
+            retriedPublish++;
+          } else {
+            // Media is UPLOADED or PROCESSING
+            await tx.scheduledPost.updateMany({
+              where: {
+                id: post.id,
+                workspaceId,
+                revision: post.revision,
+                status: 'PUBLISH_FAILED',
+              },
+              data: {
+                status: 'WAITING_MEDIA',
+                revision: { increment: 1 },
+                lastErrorCode: null,
+                lastErrorMessage: null,
+                failureResolution: 'NONE',
+                lastProgressAt: now,
+              },
+            });
+
+            waitingForMedia++;
+          }
+        } else if (post.status === 'COMMENT_FAILED') {
+          if (post.lastErrorCode === 'COMMENT_AMBIGUOUS_WRITE') {
+            skipped.push({
+              postId: post.id,
+              reason: 'COMMENT_AMBIGUOUS_WRITE',
+            });
+            continue;
+          }
+
+          if (
+            !post.facebookObjectId ||
+            post.facebookCommentId !== null ||
+            !post.firstComment?.trim()
+          ) {
+            skipped.push({
+              postId: post.id,
+              reason: 'INELIGIBLE_COMMENT_RETRY',
+            });
+            continue;
+          }
+
+          const nextRevision = post.revision + 1;
+
+          await tx.scheduledPost.updateMany({
+            where: {
+              id: post.id,
+              workspaceId,
+              revision: post.revision,
+              status: 'COMMENT_FAILED',
+            },
+            data: {
+              status: 'COMMENT_PENDING',
+              revision: { increment: 1 },
+              lastErrorCode: null,
+              lastErrorMessage: null,
+              failureResolution: 'NONE',
+            },
+          });
+
+          outboxEventsToCreate.push({
+            dedupeKey: outboxKeys.comment(post.id, nextRevision),
+            eventType: 'POST_COMMENT',
+            aggregateType: 'ScheduledPost',
+            aggregateId: post.id,
+            payload: { postId: post.id, revision: nextRevision },
+            scheduledFor: now,
+          });
+
+          retriedComments++;
+        }
+      }
+
+      for (const ev of outboxEventsToCreate) {
+        await ensureOutboxEvent(tx, ev);
+      }
+
+      await this.audit(userId, workspaceId, 'post.retry_all', postId, tx);
+    });
+
+    if (outboxEventsToCreate.length > 0) {
+      this.outbox?.notifyRelay();
+    }
+
+    return {
+      totalFailed: candidates.length,
+      retriedPublish,
+      retriedComments,
+      waitingForMedia,
+      skipped,
+    };
+  }
+
+  async ignoreAll(userId: string, workspaceId: string, postId: string) {
+    const group = await this.getPublicationGroup(workspaceId, postId);
+
+    const candidates = group.filter(
+      (p) =>
+        p.failureResolution === 'NONE' && ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(p.status),
+    );
+
+    if (candidates.length === 0) {
+      return { ok: true, ignoredCount: 0 };
+    }
+
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      for (const post of candidates) {
+        await tx.scheduledPost.updateMany({
+          where: {
+            id: post.id,
+            workspaceId,
+            revision: post.revision,
+            status: { in: ['PUBLISH_FAILED', 'COMMENT_FAILED'] },
+            failureResolution: 'NONE',
+          },
+          data: {
+            failureResolution: 'IGNORED',
+            failureResolvedAt: now,
+            failureResolvedByUserId: userId,
+            revision: { increment: 1 },
+          },
+        });
+      }
+      await this.audit(userId, workspaceId, 'post.ignore_all', postId, tx);
+    });
+
+    // Best-effort cancel old scheduling jobs
+    for (const post of candidates) {
+      await this.scheduling.cancel(post.id, post.revision).catch(() => {});
+    }
+
+    // Single cleanup per unique mediaAssetId
+    const uniqueMediaIds = Array.from(
+      new Set(candidates.map((c) => c.mediaAssetId).filter(Boolean)),
+    ) as string[];
+
+    for (const mediaId of uniqueMediaIds) {
+      await this.checkAndCleanupMediaAsset(mediaId);
+    }
+
+    return { ok: true, ignoredCount: candidates.length };
   }
   private audit(
     actorUserId: string,

@@ -30,7 +30,7 @@ import {
 } from '@fanpage/database';
 import { Queue, type Job } from 'bullmq';
 import type { PublishMediaJobV1 } from '@fanpage/contracts';
-import { outboxKeys, nextMetaCheckDelayMs } from '@fanpage/contracts';
+import { outboxKeys, nextMetaCheckDelayMs, normalizeFacebookPermalink } from '@fanpage/contracts';
 import { TokenVault } from '@fanpage/security';
 import {
   MetaFacebookPublisher,
@@ -49,6 +49,20 @@ export class Processors {
     private storage = new WorkerStorage(),
     private vault = new TokenVault(),
   ) {}
+
+  private async persistFacebookPermalink(postId: string, objectId: string, token: string) {
+    try {
+      const permalink = await this.publisher.getPermalink({ objectId, token });
+      const normalized = normalizeFacebookPermalink(permalink);
+      if (!normalized) return;
+      await this.db.scheduledPost.updateMany({
+        where: { id: postId },
+        data: { facebookPermalink: normalized },
+      });
+    } catch {
+      log.warn('facebook_permalink_fetch_failed', { postId });
+    }
+  }
 
   private async post(job: Job<PublishMediaJobV1>) {
     const p = await this.db.scheduledPost.findUnique({
@@ -281,6 +295,8 @@ export class Processors {
           }),
         ]);
 
+        const permalinkObjectId = result.postId ?? result.objectId;
+        await this.persistFacebookPermalink(post.id, permalinkObjectId, token);
         await this.afterPublished(post.id, post.revision, post.firstComment);
       }
     } catch (error) {
@@ -345,15 +361,46 @@ export class Processors {
         keyVersion: post.facebookPage.encryptionKeyVersion,
       });
 
+      const attemptStartedAt =
+        post.publishingStartedAt ?? post.publishRequestedAt ?? post.updatedAt;
+
       const reconciled = await this.publisher.reconcilePublishedPost({
         pageId: post.facebookPage.facebookPageId,
         token,
         type: post.mediaAsset.type,
         message: post.message,
+        attemptStartedAt,
       });
 
-      if (reconciled) {
+      if (reconciled && 'ambiguous' in reconciled && reconciled.ambiguous) {
+        await this.db.$transaction([
+          this.db.scheduledPost.update({
+            where: { id: post.id },
+            data: {
+              status: 'PUBLISH_UNKNOWN',
+              lastErrorCode: 'META_RECONCILIATION_AMBIGUOUS',
+              lastErrorMessage:
+                'Se encontraron múltiples publicaciones coincidentes en Meta. Se requiere revisión manual.',
+            },
+          }),
+          this.db.publicationAttempt.update({
+            where: { id: a.id },
+            data: {
+              status: 'FAILED',
+              finishedAt: new Date(),
+              errorCode: 'META_RECONCILIATION_AMBIGUOUS',
+              errorMessage: 'Múltiples publicaciones coinciden con el mensaje y ventana temporal.',
+            },
+          }),
+        ]);
+        return;
+      }
+
+      if (reconciled && 'objectId' in reconciled) {
         const now = new Date();
+        const permalinkObjectId = reconciled.postId ?? reconciled.objectId;
+        await this.persistFacebookPermalink(post.id, permalinkObjectId, token);
+
         if (reconciled.processingRequired) {
           const checkScheduledFor = new Date(Date.now() + 15000);
           await this.db.$transaction(async (tx) => {
@@ -424,10 +471,10 @@ export class Processors {
           await this.afterPublished(post.id, post.revision, post.firstComment);
         }
       } else {
-        // Check if sufficient time (e.g. 2 minutes) has elapsed since entering PUBLISH_UNKNOWN
+        // Check if conservative 10 minutes (600_000ms) has elapsed since entering PUBLISH_UNKNOWN (FASE 41)
         const timeSinceAttempt = Date.now() - post.updatedAt.getTime();
-        if (timeSinceAttempt > 120000) {
-          // Confirmed failed: post does not exist on Facebook after 2 minutes
+        if (timeSinceAttempt > 600_000) {
+          // Confirmed failed: post does not exist on Facebook after 10 minutes
           await this.db.$transaction([
             this.db.scheduledPost.update({
               where: { id: post.id },
@@ -435,7 +482,7 @@ export class Processors {
                 status: 'PUBLISH_FAILED',
                 lastErrorCode: 'META_RECONCILIATION_NOT_FOUND',
                 lastErrorMessage:
-                  'No se encontró la publicación en Meta tras verificar. Se confirmó el fallo sin duplicar.',
+                  'No se encontró la publicación en Meta tras 10 minutos de verificación. Se confirmó el fallo sin duplicar.',
               },
             }),
             this.db.publicationAttempt.update({
@@ -444,7 +491,7 @@ export class Processors {
                 status: 'FAILED',
                 finishedAt: new Date(),
                 errorCode: 'META_RECONCILIATION_NOT_FOUND',
-                errorMessage: 'Publicación no encontrada en Meta.',
+                errorMessage: 'Publicación no encontrada en Meta tras 10 minutos.',
               },
             }),
           ]);
@@ -573,6 +620,11 @@ export class Processors {
           data: { status: 'SUCCEEDED', finishedAt: now },
         }),
       ]);
+      await this.persistFacebookPermalink(
+        post.id,
+        post.facebookPostId ?? post.facebookObjectId,
+        token,
+      );
       await this.afterPublished(post.id, post.revision, post.firstComment);
     } catch (error) {
       await this.db.publicationAttempt.update({
@@ -610,9 +662,15 @@ export class Processors {
         token,
         message: post.firstComment,
       });
-      const permalink = await this.publisher
-        .getPermalink({ objectId: post.facebookPostId ?? post.facebookObjectId, token })
-        .catch(() => null);
+
+      if (!post.facebookPermalink) {
+        await this.persistFacebookPermalink(
+          post.id,
+          post.facebookPostId ?? post.facebookObjectId,
+          token,
+        );
+      }
+
       await this.db.$transaction([
         this.db.scheduledPost.update({
           where: { id: post.id },
@@ -620,7 +678,6 @@ export class Processors {
             status: 'COMPLETED',
             facebookCommentId: c.commentId,
             commentPublishedAt: new Date(),
-            facebookPermalink: permalink,
             lastErrorCode: null,
             lastErrorMessage: null,
           },

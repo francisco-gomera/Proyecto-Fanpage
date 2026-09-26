@@ -212,10 +212,10 @@ describe('ambiguous write handling and reconciliation (P0.5 & P0.6)', () => {
   });
 
   it('confirms failure to PUBLISH_FAILED when post is not found after reconciliation window has elapsed', async () => {
-    // 3 minutes ago
-    const threeMinutesAgo = new Date(Date.now() - 180000);
+    // 11 minutes ago (> 10 minutes window)
+    const elevenMinutesAgo = new Date(Date.now() - 660000);
     const { worker, db, publisher, queue } = setup('PUBLISH_UNKNOWN', 3, {
-      updatedAt: threeMinutesAgo,
+      updatedAt: elevenMinutesAgo,
     });
     publisher.reconcilePublishedPost.mockResolvedValue(null);
 

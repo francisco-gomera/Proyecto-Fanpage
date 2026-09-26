@@ -20,6 +20,11 @@ import { jobIds, outboxKeys } from '@fanpage/contracts';
 import { Processors } from './processors';
 import { MediaProcessor } from './media-processor';
 import { WorkerStorage } from './storage';
+import {
+  recoverPublishDelivery,
+  recoverCommentDelivery,
+  recoverMetaCheckDelivery,
+} from './queue-recovery';
 
 async function bootstrap() {
   parseServerEnv(process.env);
@@ -223,7 +228,7 @@ async function bootstrap() {
         await processors.reconcilePost(post.id, post.revision);
       }
 
-      // 5. Watchdog for stuck QUEUED (> 2 min, facebookObjectId = null): ensure POST_PUBLISH exists (do NOT bump revision!)
+      // 5. Watchdog for stuck QUEUED (> 2 min, facebookObjectId = null): recover publish delivery
       const stuckQueued = await db.scheduledPost.findMany({
         where: {
           status: 'QUEUED',
@@ -236,16 +241,9 @@ async function bootstrap() {
         select: { id: true, revision: true },
       });
       for (const post of stuckQueued) {
-        await ensureOutboxEvent(db, {
-          dedupeKey: outboxKeys.publish(post.id, post.revision),
-          eventType: 'POST_PUBLISH',
-          aggregateType: 'ScheduledPost',
-          aggregateId: post.id,
-          payload: {
-            postId: post.id,
-            revision: post.revision,
-            scheduledFor: null,
-          },
+        await recoverPublishDelivery(db, queue, connection, {
+          postId: post.id,
+          revision: post.revision,
           scheduledFor: now,
         });
       }
@@ -441,7 +439,7 @@ async function bootstrap() {
         workerLogger.info('media_lease_recovered', { mediaAssetId: media.id });
       }
 
-      // 9. Auto-heal stuck PROCESSING_MEDIA posts (> 2 min): ensure POST_MEDIA_CHECK Outbox event exists
+      // 9. Auto-heal stuck PROCESSING_MEDIA posts (> 2 min): recover POST_MEDIA_CHECK delivery
       const stuckProcessing = await db.scheduledPost.findMany({
         where: {
           status: 'PROCESSING_MEDIA',
@@ -455,16 +453,10 @@ async function bootstrap() {
       });
       for (const post of stuckProcessing) {
         const nextRound = (post.metaCheckRound ?? 0) + 1;
-        await ensureOutboxEvent(db, {
-          dedupeKey: outboxKeys.metaCheck(post.id, post.revision, nextRound),
-          eventType: 'POST_MEDIA_CHECK',
-          aggregateType: 'ScheduledPost',
-          aggregateId: post.id,
-          payload: {
-            postId: post.id,
-            revision: post.revision,
-            round: nextRound,
-          },
+        await recoverMetaCheckDelivery(db, queue, connection, {
+          postId: post.id,
+          revision: post.revision,
+          round: nextRound,
           scheduledFor: now,
         });
       }
@@ -517,10 +509,10 @@ async function bootstrap() {
         }
       }
 
-      // 11. Auto-heal stuck or failed comments (exclude COMMENT_AMBIGUOUS_WRITE!)
+      // 11. Auto-heal stuck comments (exclude COMMENT_AMBIGUOUS_WRITE!)
       const stuckComments = await db.scheduledPost.findMany({
         where: {
-          status: { in: ['COMMENT_PENDING', 'COMMENT_FAILED'] },
+          status: 'COMMENT_PENDING',
           lastErrorCode: { not: 'COMMENT_AMBIGUOUS_WRITE' },
           firstComment: { not: null },
           facebookCommentId: null,
@@ -529,12 +521,9 @@ async function bootstrap() {
         select: { id: true, revision: true },
       });
       for (const post of stuckComments) {
-        await ensureOutboxEvent(db, {
-          dedupeKey: outboxKeys.comment(post.id, post.revision),
-          eventType: 'POST_COMMENT',
-          aggregateType: 'ScheduledPost',
-          aggregateId: post.id,
-          payload: { postId: post.id, revision: post.revision },
+        await recoverCommentDelivery(db, queue, connection, {
+          postId: post.id,
+          revision: post.revision,
           scheduledFor: now,
         });
       }

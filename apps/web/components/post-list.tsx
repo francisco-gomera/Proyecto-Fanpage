@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../lib/api';
+import { FacebookExternalLink } from './facebook-external-link';
 
 type Post = {
   id: string;
@@ -11,6 +12,7 @@ type Post = {
   scheduledFor?: string;
   publishedAt?: string;
   facebookPermalink?: string;
+  failureResolution?: string | null;
   facebookPage: { name: string; pictureUrl?: string | null };
   mediaAsset?: { type: string; originalName: string } | null;
   previewUrl?: string | null;
@@ -160,8 +162,10 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
         rawPost: item,
       }));
 
-      const failedPages = group.filter((item) =>
-        ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(item.status),
+      const failedPages = group.filter(
+        (item) =>
+          ['PUBLISH_FAILED', 'COMMENT_FAILED'].includes(item.status) &&
+          (item.failureResolution ?? 'NONE') === 'NONE',
       );
       const allCompleted = group.every((item) => ['COMPLETED', 'PUBLISHED'].includes(item.status));
 
@@ -343,21 +347,17 @@ export function PostList({ mode }: { mode: 'calendar' | 'history' }) {
                           </span>
                           <span>{pg.name}</span>
                           {pg.permalink && (
-                            <a
-                              href={pg.permalink}
-                              target="_blank"
-                              rel="noreferrer"
+                            <FacebookExternalLink
+                              url={pg.permalink}
                               style={{
                                 color: '#2563eb',
                                 marginLeft: 2,
                                 textDecoration: 'none',
                                 fontWeight: 700,
                               }}
-                              title="Ver en Facebook"
-                              onClick={(e) => e.stopPropagation()}
                             >
                               ↗
-                            </a>
+                            </FacebookExternalLink>
                           )}
                         </span>
                       );

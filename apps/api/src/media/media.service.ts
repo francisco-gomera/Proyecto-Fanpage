@@ -43,7 +43,8 @@ export class MediaService {
     const processedStorageKey = `workspaces/${workspaceId}/media/${id}/processed/${
       type === 'IMAGE' ? 'image' + safeExtension : 'video.mp4'
     }`;
-    const thumbnailStorageKey = `workspaces/${workspaceId}/media/${id}/processed/thumb.webp`;
+    const thumbnailStorageKey =
+      type === 'VIDEO' ? `workspaces/${workspaceId}/media/${id}/processed/thumb.webp` : null;
 
     const asset = await this.prisma.mediaAsset.create({
       data: {

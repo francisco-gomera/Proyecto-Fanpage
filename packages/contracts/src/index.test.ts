@@ -60,4 +60,32 @@ describe('contracts', () => {
       }),
     ).toThrow();
   });
+
+  it('normalizes Facebook permalinks according to Phase 31 requirements', async () => {
+    const { normalizeFacebookPermalink } = await import('./index.js');
+
+    expect(normalizeFacebookPermalink('/123/posts/456')).toBe(
+      'https://www.facebook.com/123/posts/456',
+    );
+    expect(normalizeFacebookPermalink('www.facebook.com/123')).toBe('https://www.facebook.com/123');
+    expect(normalizeFacebookPermalink('facebook.com/123')).toBe('https://facebook.com/123');
+    expect(normalizeFacebookPermalink('https://www.facebook.com/123')).toBe(
+      'https://www.facebook.com/123',
+    );
+    expect(normalizeFacebookPermalink('https://m.facebook.com/123')).toBe(
+      'https://m.facebook.com/123',
+    );
+    expect(normalizeFacebookPermalink('https://fb.watch/abc')).toBe('https://fb.watch/abc');
+    expect(normalizeFacebookPermalink('fb.watch/abc')).toBe('https://fb.watch/abc');
+    expect(normalizeFacebookPermalink('http://facebook.com')).toBeNull();
+    expect(normalizeFacebookPermalink('javascript:alert(1)')).toBeNull();
+    expect(normalizeFacebookPermalink('https://evil.com')).toBeNull();
+    expect(normalizeFacebookPermalink('/v1/posts/abc')).toBe(
+      'https://www.facebook.com/v1/posts/abc',
+    );
+    expect(normalizeFacebookPermalink(null)).toBeNull();
+    expect(normalizeFacebookPermalink(undefined)).toBeNull();
+    expect(normalizeFacebookPermalink('')).toBeNull();
+    expect(normalizeFacebookPermalink('   ')).toBeNull();
+  });
 });
