@@ -34,7 +34,8 @@ const bool = z
 export const serverEnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-    WEB_URL: z.string().url().default('http://localhost:3000'),
+    WEB_URL: z.string().min(1).default('http://localhost:3000'),
+    ALLOWED_ORIGINS: z.string().optional(),
     API_URL: z.string().url().default('http://localhost:4000'),
     DATABASE_URL: z.string().min(1),
     REDIS_URL: z.string().min(1),
@@ -88,3 +89,13 @@ export const parseServerEnv = (env: NodeJS.ProcessEnv): ServerEnv => {
   loadEnv();
   return serverEnvSchema.parse(env);
 };
+
+export function getAllowedOrigins(env: { WEB_URL: string; ALLOWED_ORIGINS?: string }): string[] {
+  const list = [
+    ...env.WEB_URL.split(','),
+    ...(env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',') : []),
+  ];
+  return Array.from(
+    new Set(list.map((url) => url.trim().replace(/\/+$/, '')).filter((url) => url.length > 0)),
+  );
+}

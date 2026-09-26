@@ -13,12 +13,13 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import { parseServerEnv } from '@fanpage/config';
+import { getAllowedOrigins, parseServerEnv } from '@fanpage/config';
 import { StructuredLogger, createHttpLoggingMiddleware } from '@fanpage/logger';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
   const env = parseServerEnv(process.env);
+  const allowedOrigins = getAllowedOrigins(env);
   const logger = new StructuredLogger({ context: 'API' });
   const app = await NestFactory.create(AppModule, { logger });
 
@@ -41,7 +42,7 @@ async function bootstrap() {
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:', 'https:', 'blob:'],
           mediaSrc: ["'self'", 'https:', 'blob:'],
-          connectSrc: ["'self'", env.WEB_URL, 'https://graph.facebook.com'],
+          connectSrc: ["'self'", ...allowedOrigins, 'https://graph.facebook.com'],
           frameAncestors: ["'none'"],
         },
       },
@@ -79,7 +80,7 @@ async function bootstrap() {
       const referer = request.headers.referer;
 
       if (origin) {
-        if (origin !== env.WEB_URL) {
+        if (!allowedOrigins.includes(origin)) {
           return response.status(403).json({ message: 'CSRF violation: origin forbidden' });
         }
         return next();
@@ -88,7 +89,7 @@ async function bootstrap() {
       if (referer) {
         try {
           const refererOrigin = new URL(referer).origin;
-          if (refererOrigin !== env.WEB_URL) {
+          if (!allowedOrigins.includes(refererOrigin)) {
             return response.status(403).json({ message: 'CSRF violation: referer forbidden' });
           }
           return next();
@@ -109,9 +110,9 @@ async function bootstrap() {
     },
   );
 
-  // 4. Strict CORS policy
+  // 4. Strict CORS policy supporting multiple allowed origins
   app.enableCors({
-    origin: env.WEB_URL,
+    origin: allowedOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
   });

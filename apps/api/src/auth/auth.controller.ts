@@ -73,7 +73,8 @@ export class AuthController {
         maxAge: Number(process.env.SESSION_TTL_SECONDS ?? 604800) * 1000,
         path: '/',
       });
-      response.redirect(`${process.env.WEB_URL}${result.nextPath}`);
+      const primaryWebUrl = process.env.WEB_URL?.split(',')[0]?.trim() ?? 'http://localhost:3000';
+      response.redirect(`${primaryWebUrl}${result.nextPath}`);
     } catch (error) {
       logger.error('Meta OAuth callback error', error, { context: 'AuthController' });
       response.clearCookie('oauth_state', {
@@ -81,11 +82,12 @@ export class AuthController {
         secure: process.env.NODE_ENV === 'production',
         sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
       });
+      const primaryWebUrl = process.env.WEB_URL?.split(',')[0]?.trim() ?? 'http://localhost:3000';
       const failure = this.oauthFailure(error);
       const query = new URLSearchParams({ error: failure.code });
       if (failure.missingPermissions.length)
         query.set('missing', failure.missingPermissions.join(','));
-      response.redirect(`${process.env.WEB_URL}/login?${query.toString()}`);
+      response.redirect(`${primaryWebUrl}/login?${query.toString()}`);
     }
   }
   @Post('auth/logout') async logout(
