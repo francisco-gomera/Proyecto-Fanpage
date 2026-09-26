@@ -222,6 +222,7 @@ export class Processors {
               facebookPostId: result.postId,
               status: 'PROCESSING_MEDIA',
               metaProcessingStartedAt: now,
+              metaCheckRound: 1,
               lastProgressAt: now,
               lastErrorCode: null,
               lastErrorMessage: null,
@@ -363,6 +364,7 @@ export class Processors {
                 facebookPostId: reconciled.postId,
                 status: 'PROCESSING_MEDIA',
                 metaProcessingStartedAt: now,
+                metaCheckRound: 1,
                 lastProgressAt: now,
                 lastErrorCode: null,
                 lastErrorMessage: null,
@@ -498,6 +500,7 @@ export class Processors {
           await tx.scheduledPost.update({
             where: { id: post.id },
             data: {
+              metaCheckRound: round + 1,
               lastProgressAt: now,
               lastErrorCode: isSlow ? 'META_VIDEO_PROCESSING_SLOW' : post.lastErrorCode,
               lastErrorMessage: isSlow

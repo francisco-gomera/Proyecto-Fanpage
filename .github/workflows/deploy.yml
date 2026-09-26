@@ -109,6 +109,14 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Apply Database Migrations to Target Environment
+        if: env.DATABASE_URL != ''
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          echo "Applying pending Prisma migrations to target database..."
+          npx prisma migrate deploy --schema=packages/database/prisma/schema.prisma
+
       - name: Trigger Deploy Webhook / Cloud Rollout (Optional)
         if: env.DEPLOY_WEBHOOK_URL != ''
         env:

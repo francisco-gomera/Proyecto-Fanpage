@@ -451,18 +451,19 @@ async function bootstrap() {
             { lastProgressAt: null, updatedAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
           ],
         },
-        select: { id: true, revision: true },
+        select: { id: true, revision: true, metaCheckRound: true },
       });
       for (const post of stuckProcessing) {
+        const nextRound = (post.metaCheckRound ?? 0) + 1;
         await ensureOutboxEvent(db, {
-          dedupeKey: outboxKeys.metaCheck(post.id, post.revision, 1),
+          dedupeKey: outboxKeys.metaCheck(post.id, post.revision, nextRound),
           eventType: 'POST_MEDIA_CHECK',
           aggregateType: 'ScheduledPost',
           aggregateId: post.id,
           payload: {
             postId: post.id,
             revision: post.revision,
-            round: 1,
+            round: nextRound,
           },
           scheduledFor: now,
         });

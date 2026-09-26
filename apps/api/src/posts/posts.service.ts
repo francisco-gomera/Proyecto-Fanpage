@@ -284,11 +284,24 @@ export class PostsService {
         scheduledFor,
         timezone: value.timezone,
         status: postStatus,
+        revision: 1,
         publishRequestedAt: value.publishNow ? now : null,
         lastProgressAt: value.publishNow ? now : null,
       }));
 
-      await tx.scheduledPost.createMany({ data: postRows });
+      let createdPosts: any[] = [];
+      if (typeof (tx.scheduledPost as any).createManyAndReturn === 'function') {
+        createdPosts = await (tx.scheduledPost as any).createManyAndReturn({
+          data: postRows,
+          select: this.listSelect,
+        });
+      } else {
+        await tx.scheduledPost.createMany({ data: postRows });
+        createdPosts = await tx.scheduledPost.findMany({
+          where: { id: { in: postIds } },
+          select: this.listSelect,
+        });
+      }
 
       const auditRows = postIds.map((postId) => ({
         id: randomUUID(),
@@ -301,26 +314,21 @@ export class PostsService {
       await tx.auditEvent.createMany({ data: auditRows });
 
       if (ready) {
-        const outboxRows = postIds.map((postId) => ({
+        const outboxRows = createdPosts.map((p) => ({
           id: randomUUID(),
-          dedupeKey: outboxKeys.publish(postId, 0),
+          dedupeKey: outboxKeys.publish(p.id, p.revision),
           eventType: 'POST_PUBLISH' as const,
           aggregateType: 'ScheduledPost',
-          aggregateId: postId,
+          aggregateId: p.id,
           payload: {
-            postId,
-            revision: 0,
+            postId: p.id,
+            revision: p.revision,
             scheduledFor: value.publishNow ? null : scheduledFor.toISOString(),
           },
           scheduledFor: value.publishNow ? now : scheduledFor,
         }));
         await tx.outboxEvent.createMany({ data: outboxRows, skipDuplicates: true });
       }
-
-      const createdPosts = await tx.scheduledPost.findMany({
-        where: { id: { in: postIds } },
-        select: this.listSelect,
-      });
 
       return { posts: createdPosts, isReady: ready };
     });
@@ -514,7 +522,29 @@ export class PostsService {
     );
 
     let relatedPosts: any[] = [];
-    if (post.mediaAssetId) {
+    if (post.publicationGroupId) {
+      relatedPosts = await this.prisma.scheduledPost.findMany({
+        where: { publicationGroupId: post.publicationGroupId, workspaceId },
+        select: {
+          id: true,
+          status: true,
+          scheduledFor: true,
+          publishedAt: true,
+          facebookPermalink: true,
+          lastErrorCode: true,
+          lastErrorMessage: true,
+          facebookPage: {
+            select: {
+              id: true,
+              name: true,
+              pictureUrl: true,
+              accessStatus: true,
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+    } else if (post.mediaAssetId) {
       relatedPosts = await this.prisma.scheduledPost.findMany({
         where: { mediaAssetId: post.mediaAssetId, workspaceId },
         select: {
@@ -849,10 +879,12 @@ export class PostsService {
     }
 
     const postsToCancel =
-      cancelAllPages && post.mediaAssetId
+      cancelAllPages && (post.publicationGroupId || post.mediaAssetId)
         ? await this.prisma.scheduledPost.findMany({
             where: {
-              mediaAssetId: post.mediaAssetId,
+              ...(post.publicationGroupId
+                ? { publicationGroupId: post.publicationGroupId }
+                : { mediaAssetId: post.mediaAssetId }),
               workspaceId,
               status: {
                 in: [

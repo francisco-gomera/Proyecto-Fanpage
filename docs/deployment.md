@@ -34,7 +34,25 @@ docker compose -f docker-compose.prod.yml up -d --build
 - **PostgreSQL y Redis**: Servicios administrados persistentes (Neon / AWS RDS / Supabase y Upstash / Redis Cloud). Redis debe utilizar `noeviction`, autenticación y TLS.
 - **Almacenamiento**: Cloudflare R2 privado con CORS configurado exclusivamente para el dominio de la Web.
 
-El release ejecuta una sola vez `pnpm --filter @fanpage/database migrate:deploy`. La API y el worker comparten DB, Redis, credenciales de Meta, Token Vault AES-256-GCM y Cloudflare R2. Nunca ejecutar migraciones desde réplicas de la API en paralelo.
+El release ejecuta una sola vez las migraciones. La API y el worker comparten DB, Redis, credenciales de Meta, Token Vault AES-256-GCM y Cloudflare R2. Nunca ejecutar migraciones desde réplicas de la API en paralelo.
+
+#### Configuración de Migraciones en Render / PaaS
+
+Para garantizar que PostgreSQL aplique las migraciones aditivas antes de que los nuevos contenedores de API o Worker intenten consultar columnas nuevas (lo cual causaría errores HTTP 500 por `column does not exist`), **configurar un Pre-Deploy Command** en el servicio de Render (en el servicio API):
+
+```bash
+cd /app && npx prisma migrate deploy --schema=packages/database/prisma/schema.prisma
+```
+
+Para verificar el estado o aplicar manualmente desde el Shell de Render:
+
+```bash
+# Ver estado de migraciones
+cd /app && npx prisma migrate status --schema=packages/database/prisma/schema.prisma
+
+# Aplicar migraciones pendientes
+cd /app && npx prisma migrate deploy --schema=packages/database/prisma/schema.prisma
+```
 
 ## Smoke Test Post-Despliegue
 

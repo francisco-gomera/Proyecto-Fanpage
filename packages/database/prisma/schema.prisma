@@ -306,6 +306,7 @@ model ScheduledPost {
   publishRequestedAt      DateTime?
   publishingStartedAt     DateTime?
   metaProcessingStartedAt DateTime?
+  metaCheckRound          Int                  @default(0)
   lastProgressAt          DateTime?
   facebookObjectId        String?
   facebookPostId          String?

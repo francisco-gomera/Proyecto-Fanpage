@@ -280,8 +280,9 @@ async function main() {
           skipped++;
           continue;
         }
+        const nextRound = (post.metaCheckRound ?? 0) + 1;
         console.log(
-          `  -> CASO 6: Post en PROCESSING_MEDIA con facebookObjectId=${post.facebookObjectId}. Encolando POST_MEDIA_CHECK...`,
+          `  -> CASO 6: Post en PROCESSING_MEDIA con facebookObjectId=${post.facebookObjectId}. Encolando POST_MEDIA_CHECK (round ${nextRound})...`,
         );
         actionsTaken++;
         if (!dryRun) {
@@ -291,21 +292,25 @@ async function main() {
               data: { lastProgressAt: now },
             });
             await ensureOutboxEvent(tx, {
-              dedupeKey: outboxKeys.metaCheck(post.id, post.revision, 1),
+              dedupeKey: outboxKeys.metaCheck(post.id, post.revision, nextRound),
               eventType: 'POST_MEDIA_CHECK',
               aggregateType: 'ScheduledPost',
               aggregateId: post.id,
               payload: {
                 postId: post.id,
                 revision: post.revision,
-                round: 1,
+                round: nextRound,
               },
               scheduledFor: now,
             });
           });
-          console.log(`  ✅ [APPLY] POST_MEDIA_CHECK round 1 encolado para post ${post.id}`);
+          console.log(
+            `  ✅ [APPLY] POST_MEDIA_CHECK round ${nextRound} encolado para post ${post.id}`,
+          );
         } else {
-          console.log(`  🔍 [DRY-RUN] Se encolaría POST_MEDIA_CHECK round 1 para post ${post.id}`);
+          console.log(
+            `  🔍 [DRY-RUN] Se encolaría POST_MEDIA_CHECK round ${nextRound} para post ${post.id}`,
+          );
         }
         continue;
       }

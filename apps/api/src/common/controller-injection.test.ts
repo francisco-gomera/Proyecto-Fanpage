@@ -32,7 +32,7 @@ const database = {
   scheduledPost: {
     findMany: vi.fn().mockImplementation(({ where }) => {
       if (where?.id?.in) {
-        return Promise.resolve(where.id.in.map((id: string) => ({ id, revision: 0 })));
+        return Promise.resolve(where.id.in.map((id: string) => ({ id, revision: 1 })));
       }
       return Promise.resolve([]);
     }),
@@ -153,7 +153,17 @@ describe('controller dependency injection over HTTP', () => {
       }),
     );
     expect(database.auditEvent.createMany).toHaveBeenCalledTimes(1);
-    expect(database.outboxEvent.createMany).toHaveBeenCalledTimes(1);
+    expect(database.outboxEvent.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.arrayContaining([
+          expect.objectContaining({
+            payload: expect.objectContaining({
+              revision: 1,
+            }),
+          }),
+        ]),
+      }),
+    );
   });
 
   it('injects the media service and forwards workspace ownership', async () => {

@@ -64,6 +64,7 @@ async function main() {
       publishRequestedAt: post.publishRequestedAt?.toISOString() ?? null,
       publishingStartedAt: post.publishingStartedAt?.toISOString() ?? null,
       metaProcessingStartedAt: post.metaProcessingStartedAt?.toISOString() ?? null,
+      metaCheckRound: post.metaCheckRound,
       lastProgressAt: post.lastProgressAt?.toISOString() ?? null,
       facebookObjectId: post.facebookObjectId,
       facebookPermalink: post.facebookPermalink,
