@@ -31,9 +31,11 @@ function groupCalendarPosts(posts: CalendarPost[]): GroupedCalendarPost[] {
       : post.publishedAt
         ? new Date(post.publishedAt).toISOString().slice(0, 16)
         : 'notime';
-    const gKey = post.mediaAsset?.id
-      ? `media_${post.mediaAsset.id}_${timeKey}`
-      : `msg_${post.message}_${timeKey}`;
+    const gKey = post.publicationGroupId
+      ? `group_${post.publicationGroupId}`
+      : post.mediaAsset?.id
+        ? `media_${post.mediaAsset.id}_${timeKey}`
+        : `msg_${post.message}_${timeKey}`;
 
     const g = groups.get(gKey) ?? [];
     g.push(post);
@@ -82,6 +84,7 @@ type PostCategory = 'scheduled' | 'draft' | 'published' | 'failed';
 
 type CalendarPost = {
   id: string;
+  publicationGroupId?: string | null;
   message: string;
   status: string;
   scheduledFor?: string | null;
@@ -93,11 +96,11 @@ type CalendarPost = {
     name: string;
     pictureUrl?: string | null;
   };
-  mediaAsset: {
+  mediaAsset?: {
     id: string;
     type: 'IMAGE' | 'VIDEO';
-    originalName: string;
-  };
+    originalName?: string;
+  } | null;
   lastErrorMessage?: string | null;
 };
 
@@ -195,27 +198,76 @@ export default function Calendar() {
     posts: GroupedCalendarPost[];
   } | null>(null);
 
-  // Load pages and posts
+  // Compute visible date range for current view (Month or Week)
+  const visibleRange = useMemo(() => {
+    const year = currentDate.getFullYear();
+    const month = currentDate.getMonth();
+
+    if (viewMode === 'month') {
+      const startOfMonth = new Date(year, month, 1);
+      const dayOfWeek = (startOfMonth.getDay() + 6) % 7;
+      const from = new Date(year, month, 1 - dayOfWeek, 0, 0, 0, 0);
+
+      const endOfMonth = new Date(year, month + 1, 0);
+      const lastDayOfWeek = (endOfMonth.getDay() + 6) % 7;
+      const to = new Date(year, month + 1, 6 - lastDayOfWeek, 23, 59, 59, 999);
+      return { from, to };
+    } else {
+      const dayOfWeek = (currentDate.getDay() + 6) % 7;
+      const from = new Date(year, month, currentDate.getDate() - dayOfWeek, 0, 0, 0, 0);
+      const to = new Date(
+        from.getFullYear(),
+        from.getMonth(),
+        from.getDate() + 6,
+        23,
+        59,
+        59,
+        999,
+      );
+      return { from, to };
+    }
+  }, [currentDate, viewMode]);
+
+  // Load active Facebook Pages once
   useEffect(() => {
-    async function loadData() {
+    api<SafeFacebookPageDto[]>('/facebook/pages')
+      .then((items) =>
+        setPages(
+          items.filter((p) => p.selectionStatus === 'SELECTED' && p.accessStatus === 'ACTIVE'),
+        ),
+      )
+      .catch(() => {});
+  }, []);
+
+  // Fetch only posts within visible calendar range (Section 39)
+  useEffect(() => {
+    let active = true;
+    async function fetchCalendar() {
       try {
         setLoading(true);
-        const [postsRes, pagesRes] = await Promise.all([
-          api<{ data: CalendarPost[] }>('/posts?limit=1000'),
-          api<SafeFacebookPageDto[]>('/facebook/pages').catch(() => []),
-        ]);
-        setPosts(postsRes.data);
-        setPages(
-          pagesRes.filter((p) => p.selectionStatus === 'SELECTED' && p.accessStatus === 'ACTIVE'),
-        );
+        const pageQuery =
+          selectedPageId !== 'all' ? `&pageId=${encodeURIComponent(selectedPageId)}` : '';
+        const url = `/posts/calendar?from=${encodeURIComponent(visibleRange.from.toISOString())}&to=${encodeURIComponent(visibleRange.to.toISOString())}${pageQuery}`;
+        const res = await api<{ data: CalendarPost[] }>(url);
+        if (active) {
+          setPosts(res.data);
+          setError('');
+        }
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'No se pudieron cargar los datos.');
+        if (active) {
+          setError(
+            e instanceof Error ? e.message : 'No se pudieron cargar los datos del calendario.',
+          );
+        }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
-    void loadData();
-  }, []);
+    void fetchCalendar();
+    return () => {
+      active = false;
+    };
+  }, [visibleRange, selectedPageId]);
 
   // Listen to URL search parameters for post highlight and date focus
   useEffect(() => {
@@ -856,7 +908,18 @@ function PostCardItem({
       title={cardTitle}
     >
       {post.previewUrl ? (
-        <img src={post.previewUrl} alt="" className="post-card-thumb" />
+        <img
+          src={post.previewUrl}
+          alt=""
+          className="post-card-thumb"
+          loading="lazy"
+          decoding="async"
+          width={68}
+          height={68}
+          onError={(e) => {
+            e.currentTarget.style.display = 'none';
+          }}
+        />
       ) : (
         <div className="post-card-thumb-placeholder">
           {post.mediaAsset?.type === 'VIDEO' ? '🎬' : '📷'}
@@ -929,7 +992,14 @@ function WeekPostCardItem({
         <img
           src={post.previewUrl}
           alt=""
+          loading="lazy"
+          decoding="async"
+          width={34}
+          height={34}
           style={{ width: 34, height: 34, borderRadius: 5, objectFit: 'cover' }}
+          onError={(e) => {
+            e.currentTarget.style.display = 'none';
+          }}
         />
       ) : (
         <div

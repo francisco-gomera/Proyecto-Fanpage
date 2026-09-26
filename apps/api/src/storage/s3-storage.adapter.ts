@@ -67,8 +67,11 @@ export class S3StorageAdapter implements ObjectStoragePort {
           err.name === 'NotFound' ||
           err.name === 'NoSuchKey' ||
           err.$metadata?.httpStatusCode === 404;
-        if (isNotFound && attempt < 4) {
-          await new Promise((resolve) => setTimeout(resolve, 500));
+        if (isNotFound) {
+          throw err;
+        }
+        if (attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
           continue;
         }
         throw err;

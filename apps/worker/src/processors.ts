@@ -30,7 +30,7 @@ import {
 } from '@fanpage/database';
 import { Queue, type Job } from 'bullmq';
 import type { PublishMediaJobV1 } from '@fanpage/contracts';
-import { jobIds, outboxKeys } from '@fanpage/contracts';
+import { outboxKeys, nextMetaCheckDelayMs } from '@fanpage/contracts';
 import { TokenVault } from '@fanpage/security';
 import {
   MetaFacebookPublisher,
@@ -169,7 +169,8 @@ export class Processors {
       return;
     }
 
-    // Compare-and-Swap to PUBLISHING
+    // Compare-and-Swap to PUBLISHING with progress timestamps
+    const now = new Date();
     const locked = await this.db.scheduledPost.updateMany({
       where: {
         id: post.id,
@@ -177,7 +178,11 @@ export class Processors {
         status: { in: ['SCHEDULED', 'QUEUED', 'PUBLISH_FAILED'] },
         facebookObjectId: null,
       },
-      data: { status: 'PUBLISHING' },
+      data: {
+        status: 'PUBLISHING',
+        publishingStartedAt: now,
+        lastProgressAt: now,
+      },
     });
     if (locked.count !== 1) return;
 
@@ -207,43 +212,74 @@ export class Processors {
               message: post.message,
             });
 
-      await this.db.$transaction([
-        this.db.scheduledPost.update({
-          where: { id: post.id },
-          data: {
-            facebookObjectId: result.objectId,
-            facebookPostId: result.postId,
-            status: result.processingRequired ? 'PROCESSING_MEDIA' : 'PUBLISHED',
-            publishedAt: result.processingRequired ? null : new Date(),
-            lastErrorCode: null,
-            lastErrorMessage: null,
-          },
-        }),
-        this.db.publicationAttempt.update({
-          where: { id: a.id },
-          data: {
-            status: 'SUCCEEDED',
-            finishedAt: new Date(),
-            providerRequestId: result.providerRequestId,
-            safeResponse: {
-              objectId: result.objectId,
-              processingRequired: result.processingRequired,
-            },
-          },
-        }),
-      ]);
-
       if (result.processingRequired) {
-        await this.queue.add('check-media-processing', job.data, {
-          jobId: jobIds.process(post.id, post.revision),
-          delay: 15000,
-          priority: 5,
-          attempts: 15,
-          backoff: { type: 'exponential', delay: 10000 },
-          removeOnComplete: { age: 86400, count: 1000 },
-          removeOnFail: { age: 86400, count: 1000 },
+        const checkScheduledFor = new Date(Date.now() + 15000);
+        await this.db.$transaction(async (tx) => {
+          await tx.scheduledPost.update({
+            where: { id: post.id },
+            data: {
+              facebookObjectId: result.objectId,
+              facebookPostId: result.postId,
+              status: 'PROCESSING_MEDIA',
+              metaProcessingStartedAt: now,
+              lastProgressAt: now,
+              lastErrorCode: null,
+              lastErrorMessage: null,
+            },
+          });
+          await tx.publicationAttempt.update({
+            where: { id: a.id },
+            data: {
+              status: 'SUCCEEDED',
+              finishedAt: new Date(),
+              providerRequestId: result.providerRequestId,
+              safeResponse: {
+                objectId: result.objectId,
+                processingRequired: true,
+              },
+            },
+          });
+          await ensureOutboxEvent(tx, {
+            dedupeKey: outboxKeys.metaCheck(post.id, post.revision, 1),
+            eventType: 'POST_MEDIA_CHECK',
+            aggregateType: 'ScheduledPost',
+            aggregateId: post.id,
+            payload: {
+              postId: post.id,
+              revision: post.revision,
+              round: 1,
+            },
+            scheduledFor: checkScheduledFor,
+          });
         });
       } else {
+        await this.db.$transaction([
+          this.db.scheduledPost.update({
+            where: { id: post.id },
+            data: {
+              facebookObjectId: result.objectId,
+              facebookPostId: result.postId,
+              status: 'PUBLISHED',
+              publishedAt: new Date(),
+              lastProgressAt: new Date(),
+              lastErrorCode: null,
+              lastErrorMessage: null,
+            },
+          }),
+          this.db.publicationAttempt.update({
+            where: { id: a.id },
+            data: {
+              status: 'SUCCEEDED',
+              finishedAt: new Date(),
+              providerRequestId: result.providerRequestId,
+              safeResponse: {
+                objectId: result.objectId,
+                processingRequired: false,
+              },
+            },
+          }),
+        ]);
+
         await this.afterPublished(post.id, post.revision, post.firstComment);
       }
     } catch (error) {
@@ -316,46 +352,73 @@ export class Processors {
       });
 
       if (reconciled) {
-        await this.db.$transaction([
-          this.db.scheduledPost.update({
-            where: { id: post.id },
-            data: {
-              facebookObjectId: reconciled.objectId,
-              facebookPostId: reconciled.postId,
-              status: reconciled.processingRequired ? 'PROCESSING_MEDIA' : 'PUBLISHED',
-              publishedAt: reconciled.processingRequired ? null : new Date(),
-              lastErrorCode: null,
-              lastErrorMessage: null,
-            },
-          }),
-          this.db.publicationAttempt.update({
-            where: { id: a.id },
-            data: {
-              status: 'SUCCEEDED',
-              finishedAt: new Date(),
-              safeResponse: {
-                objectId: reconciled.objectId,
-                processingRequired: reconciled.processingRequired,
-              },
-            },
-          }),
-        ]);
-
+        const now = new Date();
         if (reconciled.processingRequired) {
-          await this.queue.add(
-            'check-media-processing',
-            { version: 1, postId: post.id, revision: post.revision },
-            {
-              jobId: jobIds.process(post.id, post.revision),
-              delay: 15000,
-              priority: 5,
-              attempts: 15,
-              backoff: { type: 'exponential', delay: 10000 },
-              removeOnComplete: { age: 86400, count: 1000 },
-              removeOnFail: { age: 86400, count: 1000 },
-            },
-          );
+          const checkScheduledFor = new Date(Date.now() + 15000);
+          await this.db.$transaction(async (tx) => {
+            await tx.scheduledPost.update({
+              where: { id: post.id },
+              data: {
+                facebookObjectId: reconciled.objectId,
+                facebookPostId: reconciled.postId,
+                status: 'PROCESSING_MEDIA',
+                metaProcessingStartedAt: now,
+                lastProgressAt: now,
+                lastErrorCode: null,
+                lastErrorMessage: null,
+              },
+            });
+            await tx.publicationAttempt.update({
+              where: { id: a.id },
+              data: {
+                status: 'SUCCEEDED',
+                finishedAt: now,
+                safeResponse: {
+                  objectId: reconciled.objectId,
+                  processingRequired: true,
+                },
+              },
+            });
+            await ensureOutboxEvent(tx, {
+              dedupeKey: outboxKeys.metaCheck(post.id, post.revision, 1),
+              eventType: 'POST_MEDIA_CHECK',
+              aggregateType: 'ScheduledPost',
+              aggregateId: post.id,
+              payload: {
+                postId: post.id,
+                revision: post.revision,
+                round: 1,
+              },
+              scheduledFor: checkScheduledFor,
+            });
+          });
         } else {
+          await this.db.$transaction([
+            this.db.scheduledPost.update({
+              where: { id: post.id },
+              data: {
+                facebookObjectId: reconciled.objectId,
+                facebookPostId: reconciled.postId,
+                status: 'PUBLISHED',
+                publishedAt: now,
+                lastProgressAt: now,
+                lastErrorCode: null,
+                lastErrorMessage: null,
+              },
+            }),
+            this.db.publicationAttempt.update({
+              where: { id: a.id },
+              data: {
+                status: 'SUCCEEDED',
+                finishedAt: now,
+                safeResponse: {
+                  objectId: reconciled.objectId,
+                  processingRequired: false,
+                },
+              },
+            }),
+          ]);
+
           await this.afterPublished(post.id, post.revision, post.firstComment);
         }
       } else {
@@ -407,9 +470,10 @@ export class Processors {
     }
   }
 
-  async checkVideo(job: Job<PublishMediaJobV1>) {
+  async checkVideo(job: Job<PublishMediaJobV1 & { round?: number }>) {
     const post = await this.post(job);
     if (!post || post.status !== 'PROCESSING_MEDIA' || !post.facebookObjectId) return;
+    const round = job.data.round ?? 1;
     const a = await this.attempt(post.id, 'CHECK_MEDIA_PROCESSING');
     try {
       const token = this.vault.decrypt({
@@ -422,22 +486,88 @@ export class Processors {
         objectId: post.facebookObjectId,
         token,
       });
-      if (status === 'PROCESSING')
-        throw Object.assign(new Error('Video is still processing'), { retryable: true });
-      if (status === 'ERROR') throw new Error('Meta video processing failed');
+
+      if (status === 'PROCESSING') {
+        const now = new Date();
+        const startedAt = post.metaProcessingStartedAt ?? post.updatedAt;
+        const elapsedMs = now.getTime() - startedAt.getTime();
+        const delayMs = nextMetaCheckDelayMs(elapsedMs);
+        const isSlow = elapsedMs > 30 * 60_000;
+
+        await this.db.$transaction(async (tx) => {
+          await tx.scheduledPost.update({
+            where: { id: post.id },
+            data: {
+              lastProgressAt: now,
+              lastErrorCode: isSlow ? 'META_VIDEO_PROCESSING_SLOW' : post.lastErrorCode,
+              lastErrorMessage: isSlow
+                ? 'Facebook está tardando más de lo habitual en procesar el vídeo.'
+                : post.lastErrorMessage,
+            },
+          });
+          await tx.publicationAttempt.update({
+            where: { id: a.id },
+            data: {
+              status: 'SUCCEEDED',
+              finishedAt: now,
+              safeResponse: { status: 'PROCESSING', round, elapsedMs },
+            },
+          });
+          await ensureOutboxEvent(tx, {
+            dedupeKey: outboxKeys.metaCheck(post.id, post.revision, round + 1),
+            eventType: 'POST_MEDIA_CHECK',
+            aggregateType: 'ScheduledPost',
+            aggregateId: post.id,
+            payload: {
+              postId: post.id,
+              revision: post.revision,
+              round: round + 1,
+            },
+            scheduledFor: new Date(now.getTime() + delayMs),
+          });
+        });
+        return;
+      }
+
+      if (status === 'ERROR') {
+        await this.db.$transaction([
+          this.db.scheduledPost.update({
+            where: { id: post.id },
+            data: {
+              status: 'PUBLISH_FAILED',
+              lastErrorCode: 'META_VIDEO_PROCESSING_FAILED',
+              lastErrorMessage: 'Meta rechazó o falló al procesar el vídeo.',
+            },
+          }),
+          this.db.publicationAttempt.update({
+            where: { id: a.id },
+            data: {
+              status: 'FAILED',
+              finishedAt: new Date(),
+              errorCode: 'META_VIDEO_PROCESSING_FAILED',
+              errorMessage: 'Meta video processing failed',
+            },
+          }),
+        ]);
+        return;
+      }
+
+      // Status is READY / COMPLETE
+      const now = new Date();
       await this.db.$transaction([
         this.db.scheduledPost.update({
           where: { id: post.id },
           data: {
             status: 'PUBLISHED',
-            publishedAt: new Date(),
+            publishedAt: now,
+            lastProgressAt: now,
             lastErrorCode: null,
             lastErrorMessage: null,
           },
         }),
         this.db.publicationAttempt.update({
           where: { id: a.id },
-          data: { status: 'SUCCEEDED', finishedAt: new Date() },
+          data: { status: 'SUCCEEDED', finishedAt: now },
         }),
       ]);
       await this.afterPublished(post.id, post.revision, post.firstComment);
@@ -445,9 +575,9 @@ export class Processors {
       await this.db.publicationAttempt.update({
         where: { id: a.id },
         data: {
-          status: 'RETRYING',
+          status: 'FAILED',
           finishedAt: new Date(),
-          errorMessage: error instanceof Error ? error.message : 'Processing failed',
+          errorMessage: error instanceof Error ? error.message : 'Processing check GET failed',
         },
       });
       throw error;
@@ -606,6 +736,13 @@ export class Processors {
       if (!media) return;
       const cleaned = await cleanupTerminalMediaAssets(this.storage, media);
       if (cleaned) {
+        await this.db.mediaAsset.update({
+          where: { id: media.id },
+          data: {
+            rawDeletedAt: new Date(),
+            processedDeletedAt: new Date(),
+          },
+        });
         log.info('Deleted video assets from R2. Preserved WebP thumbnail', {
           mediaAssetId: media.id,
         });

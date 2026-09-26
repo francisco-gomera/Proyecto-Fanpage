@@ -133,18 +133,25 @@ export class MediaService {
         data: {
           status: 'UPLOADED',
           processingStatus: 'QUEUED',
+          processingGeneration: {
+            increment: 1,
+          },
+          processingQueuedAt: new Date(),
           checksum: head.checksum,
         },
       });
 
+      const generation = asset.processingGeneration;
+
       await ensureOutboxEvent(tx, {
-        dedupeKey: outboxKeys.mediaProcess(id),
+        dedupeKey: outboxKeys.mediaProcess(id, generation),
         eventType: 'MEDIA_PROCESS',
         aggregateType: 'MediaAsset',
         aggregateId: id,
         payload: {
           mediaAssetId: id,
           workspaceId,
+          generation,
         },
         scheduledFor: new Date(),
       });
@@ -197,6 +204,7 @@ export class MediaService {
     sizeBytes: bigint;
     processingStatus?: string | null;
     processingError?: string | null;
+    processingGeneration?: number;
   }) {
     return {
       id: asset.id,
@@ -204,6 +212,7 @@ export class MediaService {
       status: asset.status,
       processingStatus: asset.processingStatus,
       processingError: asset.processingError,
+      processingGeneration: asset.processingGeneration,
       originalName: asset.originalName,
       mimeType: asset.mimeType,
       sizeBytes: Number(asset.sizeBytes),

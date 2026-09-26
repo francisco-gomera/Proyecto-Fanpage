@@ -27,6 +27,12 @@ export class PostsController {
   @Get() list(@Req() r: AuthRequest, @Query() q: unknown) {
     return this.posts.list(r.auth.workspaceId, q);
   }
+  @Get('calendar') calendar(@Req() r: AuthRequest, @Query() q: unknown) {
+    return this.posts.calendar(r.auth.workspaceId, q);
+  }
+  @Get('history') history(@Req() r: AuthRequest, @Query() q: unknown) {
+    return this.posts.history(r.auth.workspaceId, q);
+  }
   @Get(':postId') get(@Req() r: AuthRequest, @Param('postId') id: string) {
     return this.posts.get(r.auth.workspaceId, id);
   }

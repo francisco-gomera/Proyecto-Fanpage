@@ -30,7 +30,12 @@ const database = {
   },
   mediaAsset: { findFirst: vi.fn().mockResolvedValue({ id: 'test-media' }) },
   scheduledPost: {
-    findMany: vi.fn().mockResolvedValue([]),
+    findMany: vi.fn().mockImplementation(({ where }) => {
+      if (where?.id?.in) {
+        return Promise.resolve(where.id.in.map((id: string) => ({ id, revision: 0 })));
+      }
+      return Promise.resolve([]);
+    }),
     create: vi.fn().mockImplementation(({ data }) =>
       Promise.resolve({
         ...data,
@@ -38,14 +43,19 @@ const database = {
         revision: 1,
       }),
     ),
+    createMany: vi.fn().mockResolvedValue({ count: 2 }),
   },
-  auditEvent: { create: vi.fn().mockResolvedValue({ id: 'audit' }) },
+  auditEvent: {
+    create: vi.fn().mockResolvedValue({ id: 'audit' }),
+    createMany: vi.fn().mockResolvedValue({ count: 2 }),
+  },
   outboxEvent: {
     findUnique: vi.fn().mockResolvedValue(null),
     create: vi.fn().mockImplementation(({ data }) => Promise.resolve({ ...data, id: 'outbox-1' })),
     upsert: vi
       .fn()
       .mockImplementation(({ create }) => Promise.resolve({ ...create, id: 'outbox-1' })),
+    createMany: vi.fn().mockResolvedValue({ count: 2 }),
   },
   $queryRaw: vi
     .fn()
@@ -126,18 +136,24 @@ describe('controller dependency injection over HTTP', () => {
     });
     expect(response.status).toBe(201);
     expect((await response.json()).count).toBe(2);
-    expect(database.scheduledPost.create).toHaveBeenCalledTimes(2);
-    expect(database.scheduledPost.create).toHaveBeenNthCalledWith(
-      1,
+    expect(database.scheduledPost.createMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({
-          facebookPageId: 'page-1',
-          mediaAssetId: 'test-media',
-          status: 'QUEUED',
-        }),
+        data: expect.arrayContaining([
+          expect.objectContaining({
+            facebookPageId: 'page-1',
+            mediaAssetId: 'test-media',
+            status: 'QUEUED',
+          }),
+          expect.objectContaining({
+            facebookPageId: 'page-2',
+            mediaAssetId: 'test-media',
+            status: 'QUEUED',
+          }),
+        ]),
       }),
     );
-    expect(database.outboxEvent.upsert).toHaveBeenCalledTimes(2);
+    expect(database.auditEvent.createMany).toHaveBeenCalledTimes(1);
+    expect(database.outboxEvent.createMany).toHaveBeenCalledTimes(1);
   });
 
   it('injects the media service and forwards workspace ownership', async () => {

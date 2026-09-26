@@ -25,6 +25,41 @@ export default function Detail() {
     void load();
   }, [id]);
 
+  // Adaptive polling for active states (3-5s during 1st min, 10-15s afterwards, stops on terminal states)
+  useEffect(() => {
+    if (!post) return;
+    const activeStatuses = [
+      'WAITING_MEDIA',
+      'QUEUED',
+      'PUBLISHING',
+      'PUBLISH_UNKNOWN',
+      'PROCESSING_MEDIA',
+      'COMMENT_PENDING',
+    ];
+    const isAnyActive =
+      activeStatuses.includes(post.status) ||
+      (post.relatedPosts && post.relatedPosts.some((p: any) => activeStatuses.includes(p.status)));
+
+    if (!isAnyActive) return;
+
+    const startTime = Date.now();
+    let timeoutId: NodeJS.Timeout;
+
+    const scheduleNext = () => {
+      const elapsed = Date.now() - startTime;
+      const delay = elapsed < 60_000 ? 4000 : 12000;
+      timeoutId = setTimeout(async () => {
+        await load();
+      }, delay);
+    };
+
+    scheduleNext();
+
+    return () => {
+      clearTimeout(timeoutId);
+    };
+  }, [post?.status, post?.updatedAt, id]);
+
   async function action(name: string, body?: unknown) {
     if (pendingIds.includes(id)) return;
     setPendingIds((ids) => [...ids, id]);
@@ -98,6 +133,32 @@ export default function Detail() {
       </div>
 
       {error && <div className="error">{error}</div>}
+
+      {/* META VIDEO SLOW BANNER */}
+      {post?.lastErrorCode === 'META_VIDEO_PROCESSING_SLOW' && (
+        <div
+          style={{
+            padding: '12px 16px',
+            borderRadius: 8,
+            background: '#eff6ff',
+            color: '#1e40af',
+            border: '1px solid #bfdbfe',
+            marginBottom: 16,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+          }}
+        >
+          <span style={{ fontSize: '1.2rem' }}>ℹ️</span>
+          <div>
+            <strong>Facebook está tardando más de lo habitual en procesar el vídeo.</strong>
+            <p style={{ margin: '4px 0 0 0', fontSize: '0.875rem' }}>
+              El archivo ya fue transferido a Facebook y sus servidores lo están codificando. El sistema continúa verificando automáticamente el estado.
+            </p>
+          </div>
+        </div>
+      )}
+
       {post?.status === 'PUBLISH_UNKNOWN' && (
         <div
           style={{
@@ -276,6 +337,232 @@ export default function Detail() {
               {post.status === 'WAITING_MEDIA' ? 'Preparando archivo...' : post.status}
             </span>
 
+            {/* Visual Timeline (Section 45) */}
+            <div
+              style={{
+                marginTop: 16,
+                marginBottom: 20,
+                padding: '14px 18px',
+                background: '#f8fafc',
+                borderRadius: 12,
+                border: '1px solid #e2e8f0',
+              }}
+            >
+              <div
+                style={{
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  color: '#475569',
+                  marginBottom: 10,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                }}
+              >
+                Progreso de la publicación
+              </div>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  fontSize: '0.88rem',
+                }}
+              >
+                {/* 1. Archivo subido */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    color: '#166534',
+                    fontWeight: 600,
+                  }}
+                >
+                  <span>✓</span>
+                  <span>Archivo subido</span>
+                </div>
+
+                {/* 2. Procesando vídeo (if video) */}
+                {post.mediaAsset?.type === 'VIDEO' && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      color:
+                        post.mediaAsset?.status === 'VALIDATED' || post.status !== 'WAITING_MEDIA'
+                          ? '#166534'
+                          : post.mediaAsset?.status === 'FAILED'
+                            ? '#dc2626'
+                            : '#2563eb',
+                      fontWeight: post.status === 'WAITING_MEDIA' ? 700 : 500,
+                    }}
+                  >
+                    <span>
+                      {post.mediaAsset?.status === 'VALIDATED' || post.status !== 'WAITING_MEDIA'
+                        ? '✓'
+                        : post.mediaAsset?.status === 'FAILED'
+                          ? '✗'
+                          : '●'}
+                    </span>
+                    <span>Procesando vídeo</span>
+                  </div>
+                )}
+
+                {/* 3. Preparando publicación */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    color: [
+                      'PUBLISHING',
+                      'PROCESSING_MEDIA',
+                      'PUBLISHED',
+                      'COMPLETED',
+                    ].includes(post.status)
+                      ? '#166534'
+                      : post.status === 'QUEUED'
+                        ? '#2563eb'
+                        : '#64748b',
+                    fontWeight: post.status === 'QUEUED' ? 700 : 500,
+                  }}
+                >
+                  <span>
+                    {[
+                      'PUBLISHING',
+                      'PROCESSING_MEDIA',
+                      'PUBLISHED',
+                      'COMPLETED',
+                    ].includes(post.status)
+                      ? '✓'
+                      : post.status === 'QUEUED'
+                        ? '●'
+                        : '○'}
+                  </span>
+                  <span>Preparando publicación</span>
+                </div>
+
+                {/* 4. Enviando a Facebook */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    color: [
+                      'PROCESSING_MEDIA',
+                      'PUBLISHED',
+                      'COMPLETED',
+                    ].includes(post.status)
+                      ? '#166534'
+                      : post.status === 'PUBLISHING'
+                        ? '#2563eb'
+                        : post.status === 'PUBLISH_UNKNOWN'
+                          ? '#d97706'
+                          : post.status === 'PUBLISH_FAILED'
+                            ? '#dc2626'
+                            : '#64748b',
+                    fontWeight: [
+                      'PUBLISHING',
+                      'PUBLISH_UNKNOWN',
+                    ].includes(post.status)
+                      ? 700
+                      : 500,
+                  }}
+                >
+                  <span>
+                    {[
+                      'PROCESSING_MEDIA',
+                      'PUBLISHED',
+                      'COMPLETED',
+                    ].includes(post.status)
+                      ? '✓'
+                      : post.status === 'PUBLISHING'
+                        ? '●'
+                        : post.status === 'PUBLISH_UNKNOWN'
+                          ? '⏳'
+                          : post.status === 'PUBLISH_FAILED'
+                            ? '✗'
+                            : '○'}
+                  </span>
+                  <span>Enviando a Facebook</span>
+                </div>
+
+                {/* 5. Facebook procesando vídeo (if video) */}
+                {post.mediaAsset?.type === 'VIDEO' && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      color: ['PUBLISHED', 'COMPLETED'].includes(post.status)
+                        ? '#166534'
+                        : post.status === 'PROCESSING_MEDIA'
+                          ? '#2563eb'
+                          : '#64748b',
+                      fontWeight: post.status === 'PROCESSING_MEDIA' ? 700 : 500,
+                    }}
+                  >
+                    <span>
+                      {['PUBLISHED', 'COMPLETED'].includes(post.status)
+                        ? '✓'
+                        : post.status === 'PROCESSING_MEDIA'
+                          ? '●'
+                          : '○'}
+                    </span>
+                    <span>Facebook procesando vídeo</span>
+                  </div>
+                )}
+
+                {/* 6. Publicado */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    color: ['PUBLISHED', 'COMPLETED'].includes(post.status)
+                      ? '#166534'
+                      : '#64748b',
+                    fontWeight: post.status === 'PUBLISHED' ? 700 : 500,
+                  }}
+                >
+                  <span>{['PUBLISHED', 'COMPLETED'].includes(post.status) ? '✓' : '○'}</span>
+                  <span>Publicado</span>
+                </div>
+
+                {/* 7. Primer comentario (if configured) */}
+                {post.firstComment && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      color:
+                        post.status === 'COMPLETED'
+                          ? '#166534'
+                          : post.status === 'COMMENT_PENDING'
+                            ? '#2563eb'
+                            : post.status === 'COMMENT_FAILED'
+                              ? '#dc2626'
+                              : '#64748b',
+                      fontWeight: post.status === 'COMMENT_PENDING' ? 700 : 500,
+                    }}
+                  >
+                    <span>
+                      {post.status === 'COMPLETED'
+                        ? '✓'
+                        : post.status === 'COMMENT_PENDING'
+                          ? '●'
+                          : post.status === 'COMMENT_FAILED'
+                            ? '✗'
+                            : '○'}
+                    </span>
+                    <span>Primer comentario como Page</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
             {post.previewUrl && (
               <div
                 style={{
@@ -294,6 +581,7 @@ export default function Detail() {
                 <img
                   src={post.previewUrl}
                   alt="Vista previa"
+                  decoding="async"
                   style={{
                     display: 'block',
                     maxHeight: '580px',
@@ -303,6 +591,9 @@ export default function Detail() {
                     borderRadius: 10,
                     objectFit: 'contain',
                     boxShadow: '0 8px 30px rgba(0, 0, 0, 0.12)',
+                  }}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
                   }}
                 />
               </div>

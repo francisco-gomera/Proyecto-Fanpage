@@ -14,6 +14,15 @@ export type ProcessMediaJobV1 = {
   mediaAssetId: string;
   workspaceId: string;
 };
+
+export type ProcessMediaJobV2 = {
+  version: 2;
+  mediaAssetId: string;
+  workspaceId: string;
+  generation: number;
+};
+
+export type ProcessMediaJob = ProcessMediaJobV1 | ProcessMediaJobV2;
 export const postStatuses = [
   'DRAFT',
   'SCHEDULED',
@@ -81,6 +90,17 @@ export const postListQuerySchema = z.object({
   to: z.string().datetime().optional(),
   pageId: z.string().optional(),
   status: z.enum(postStatuses).optional(),
+});
+export const postCalendarQuerySchema = z.object({
+  from: z.string().datetime(),
+  to: z.string().datetime(),
+  pageId: z.string().optional(),
+  status: z.enum(postStatuses).optional(),
+});
+export const postHistoryQuerySchema = z.object({
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  pageId: z.string().optional(),
 });
 export type CreatePostInput = z.infer<typeof createPostSchema>;
 export type CreatePostBatchInput = z.infer<typeof createPostBatchSchema>;
@@ -240,6 +260,7 @@ export const outboxEventTypes = [
   'POST_COMMENT',
   'POST_CANCEL',
   'MEDIA_PROCESS',
+  'POST_MEDIA_CHECK',
 ] as const;
 export type OutboxEventType = (typeof outboxEventTypes)[number];
 
@@ -262,22 +283,82 @@ export interface PostCancelPayload {
 export interface MediaProcessPayload {
   mediaAssetId: string;
   workspaceId: string;
+  generation?: number;
+}
+
+export interface PostMediaCheckPayload {
+  postId: string;
+  revision: number;
+  round: number;
 }
 
 export type OutboxPayload =
-  PostPublishPayload | PostCommentPayload | PostCancelPayload | MediaProcessPayload;
+  | PostPublishPayload
+  | PostCommentPayload
+  | PostCancelPayload
+  | MediaProcessPayload
+  | PostMediaCheckPayload;
 
 export const jobIds = {
-  processMedia: (mediaAssetId: string) => `media-process-${mediaAssetId}`,
+  processMedia: (mediaAssetId: string, generation?: number) =>
+    generation !== undefined
+      ? `media-process-${mediaAssetId}-${generation}`
+      : `media-process-${mediaAssetId}`,
 
   publish: (postId: string, revision: number) => `publish-${postId}-${revision}`,
   process: (postId: string, revision: number) => `process-${postId}-${revision}`,
   comment: (postId: string, revision: number) => `comment-${postId}-${revision}`,
+  metaCheck: (postId: string, revision: number, round: number) =>
+    `meta-check-${postId}-${revision}-${round}`,
 };
 
 export const outboxKeys = {
   publish: (postId: string, revision: number) => `post-publish:${postId}:rev:${revision}`,
   comment: (postId: string, revision: number) => `post-comment:${postId}:rev:${revision}`,
   cancel: (postId: string, revision: number) => `post-cancel:${postId}:rev:${revision}`,
-  mediaProcess: (mediaAssetId: string) => `media-process:${mediaAssetId}`,
+  mediaProcess: (mediaAssetId: string, generation?: number) =>
+    generation !== undefined
+      ? `media-process:${mediaAssetId}:gen:${generation}`
+      : `media-process:${mediaAssetId}`,
+  metaCheck: (postId: string, revision: number, round: number) =>
+    `post-media-check:${postId}:rev:${revision}:round:${round}`,
 };
+
+export function nextMetaCheckDelayMs(elapsedMs: number): number {
+  if (elapsedMs < 5 * 60_000) {
+    return 20_000;
+  }
+  if (elapsedMs < 15 * 60_000) {
+    return 60_000;
+  }
+  if (elapsedMs < 60 * 60_000) {
+    return 5 * 60_000;
+  }
+  return 10 * 60_000;
+}
+
+export type MediaPreviewInput = {
+  type: (typeof mediaTypes)[number];
+  status: (typeof mediaStatuses)[number];
+  storageKey?: string | null;
+  rawStorageKey?: string | null;
+  processedStorageKey?: string | null;
+  thumbnailStorageKey?: string | null;
+};
+
+export function resolvePreviewKey(media: MediaPreviewInput): string | null {
+  if (media.type === 'VIDEO') {
+    if (media.status === 'VALIDATED' && media.thumbnailStorageKey) {
+      return media.thumbnailStorageKey;
+    }
+    return null;
+  }
+
+  return (
+    media.thumbnailStorageKey ??
+    media.processedStorageKey ??
+    media.rawStorageKey ??
+    media.storageKey ??
+    null
+  );
+}

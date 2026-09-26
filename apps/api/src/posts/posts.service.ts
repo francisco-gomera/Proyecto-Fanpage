@@ -1,10 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import {
   lockMedia,
   ensureOutboxEvent,
   cleanupCancelledMediaAssets,
   cleanupTerminalMediaAssets,
 } from '@fanpage/database';
-import { outboxKeys } from '@fanpage/contracts';
+import {
+  outboxKeys,
+  resolvePreviewKey,
+  postCalendarQuerySchema,
+  postHistoryQuerySchema,
+} from '@fanpage/contracts';
 import { logger } from '@fanpage/logger';
 import { OutboxService } from '../outbox/outbox.service';
 import {
@@ -37,7 +43,29 @@ export class PostsService {
     @Inject(OBJECT_STORAGE) private readonly storage: ObjectStoragePort,
     @Optional() @Inject(OutboxService) private readonly outbox?: OutboxService,
   ) {}
-  private include = {
+
+  private listSelect = {
+    id: true,
+    workspaceId: true,
+    publicationGroupId: true,
+    facebookPageId: true,
+    mediaAssetId: true,
+    message: true,
+    firstComment: true,
+    status: true,
+    scheduledFor: true,
+    publishedAt: true,
+    commentPublishedAt: true,
+    timezone: true,
+    revision: true,
+    facebookPostId: true,
+    facebookObjectId: true,
+    facebookCommentId: true,
+    facebookPermalink: true,
+    lastErrorCode: true,
+    lastErrorMessage: true,
+    createdAt: true,
+    updatedAt: true,
     facebookPage: {
       select: {
         id: true,
@@ -55,10 +83,43 @@ export class PostsService {
         originalName: true,
         mimeType: true,
         storageKey: true,
+        rawStorageKey: true,
+        processedStorageKey: true,
+        thumbnailStorageKey: true,
+        rawDeletedAt: true,
+        processedDeletedAt: true,
       },
     },
-    attempts: { orderBy: { startedAt: 'desc' as const }, take: 20 },
   };
+
+  private detailInclude = {
+    facebookPage: {
+      select: {
+        id: true,
+        name: true,
+        pictureUrl: true,
+        selectionStatus: true,
+        accessStatus: true,
+      },
+    },
+    mediaAsset: {
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        originalName: true,
+        mimeType: true,
+        storageKey: true,
+        rawStorageKey: true,
+        processedStorageKey: true,
+        thumbnailStorageKey: true,
+        rawDeletedAt: true,
+        processedDeletedAt: true,
+      },
+    },
+    attempts: { orderBy: { startedAt: 'desc' as const }, take: 10 },
+  };
+
   private async dependencies(workspaceId: string, pageId: string, mediaId: string) {
     const [page, media] = await Promise.all([
       this.prisma.facebookPage.findFirst({
@@ -80,6 +141,7 @@ export class PostsService {
     if (!page) throw new BadRequestException('Page is not active in this workspace');
     if (!media) throw new BadRequestException('Media is not available in this workspace');
   }
+
   private validateDate(date?: string | null, now = false) {
     if (!date) return null;
     const value = new Date(date);
@@ -96,10 +158,15 @@ export class PostsService {
     }
     return value;
   }
+
   async create(userId: string, workspaceId: string, input: CreatePostInput) {
     const value = createPostSchema.parse(input);
     await this.dependencies(workspaceId, value.facebookPageId, value.mediaAssetId);
     const scheduledFor = this.validateDate(value.scheduledFor);
+    const publicationGroupId = randomUUID();
+    const now = new Date();
+    const isImmediate = scheduledFor ? scheduledFor.getTime() <= now.getTime() : false;
+
     const { post, isReady } = await this.prisma.$transaction(async (tx) => {
       const media = await lockMedia(tx, value.mediaAssetId, workspaceId);
       if (!media) {
@@ -115,11 +182,12 @@ export class PostsService {
       }
 
       const ready = media.status === 'VALIDATED';
-      const postStatus = scheduledFor ? 'SCHEDULED' : 'DRAFT';
+      const postStatus = scheduledFor ? (ready && isImmediate ? 'QUEUED' : 'SCHEDULED') : 'DRAFT';
 
       const created = await tx.scheduledPost.create({
         data: {
           workspaceId,
+          publicationGroupId,
           facebookPageId: value.facebookPageId,
           mediaAssetId: value.mediaAssetId,
           message: value.message,
@@ -127,8 +195,10 @@ export class PostsService {
           scheduledFor,
           timezone: value.timezone,
           status: postStatus,
+          publishRequestedAt: isImmediate ? now : null,
+          lastProgressAt: isImmediate ? now : null,
         },
-        include: this.include,
+        include: this.detailInclude,
       });
 
       await this.audit(userId, workspaceId, 'post.created', created.id, tx);
@@ -142,9 +212,9 @@ export class PostsService {
           payload: {
             postId: created.id,
             revision: created.revision,
-            scheduledFor: scheduledFor.toISOString(),
+            scheduledFor: isImmediate ? null : scheduledFor.toISOString(),
           },
-          scheduledFor,
+          scheduledFor: isImmediate ? now : scheduledFor,
         });
       }
       return { post: created, isReady: ready };
@@ -155,6 +225,7 @@ export class PostsService {
     }
     return post;
   }
+
   async createBatch(userId: string, workspaceId: string, input: CreatePostBatchInput) {
     const value = createPostBatchSchema.parse(input);
     const scheduledFor = value.publishNow ? new Date() : this.validateDate(value.scheduledFor);
@@ -173,6 +244,9 @@ export class PostsService {
       throw new BadRequestException('Una o más Pages no están activas en este espacio');
     }
 
+    const publicationGroupId = randomUUID();
+    const now = new Date();
+
     const { posts, isReady } = await this.prisma.$transaction(async (tx) => {
       const media = await lockMedia(tx, value.mediaAssetId, workspaceId);
       if (!media) {
@@ -188,48 +262,65 @@ export class PostsService {
       }
 
       const ready = media.status === 'VALIDATED';
-      const createdPosts: any[] = [];
+      const postStatus = (
+        ready
+          ? value.publishNow
+            ? 'QUEUED'
+            : 'SCHEDULED'
+          : value.publishNow
+            ? 'WAITING_MEDIA'
+            : 'SCHEDULED'
+      ) as 'QUEUED' | 'SCHEDULED' | 'WAITING_MEDIA';
 
-      for (const facebookPageId of value.facebookPageIds) {
-        const post = await tx.scheduledPost.create({
-          data: {
-            workspaceId,
-            facebookPageId,
-            mediaAssetId: value.mediaAssetId,
-            message: value.message,
-            firstComment: value.firstComment,
-            scheduledFor,
-            timezone: value.timezone,
-            status: ready
-              ? value.publishNow
-                ? 'QUEUED'
-                : 'SCHEDULED'
-              : value.publishNow
-                ? 'WAITING_MEDIA'
-                : 'SCHEDULED',
+      const postIds = value.facebookPageIds.map(() => randomUUID());
+      const postRows = value.facebookPageIds.map((facebookPageId, idx) => ({
+        id: postIds[idx]!,
+        workspaceId,
+        publicationGroupId,
+        facebookPageId,
+        mediaAssetId: value.mediaAssetId,
+        message: value.message,
+        firstComment: value.firstComment,
+        scheduledFor,
+        timezone: value.timezone,
+        status: postStatus,
+        publishRequestedAt: value.publishNow ? now : null,
+        lastProgressAt: value.publishNow ? now : null,
+      }));
+
+      await tx.scheduledPost.createMany({ data: postRows });
+
+      const auditRows = postIds.map((postId) => ({
+        id: randomUUID(),
+        actorUserId: userId,
+        workspaceId,
+        action: 'post.created',
+        entityType: 'ScheduledPost',
+        entityId: postId,
+      }));
+      await tx.auditEvent.createMany({ data: auditRows });
+
+      if (ready) {
+        const outboxRows = postIds.map((postId) => ({
+          id: randomUUID(),
+          dedupeKey: outboxKeys.publish(postId, 0),
+          eventType: 'POST_PUBLISH' as const,
+          aggregateType: 'ScheduledPost',
+          aggregateId: postId,
+          payload: {
+            postId,
+            revision: 0,
+            scheduledFor: value.publishNow ? null : scheduledFor.toISOString(),
           },
-          include: this.include,
-        });
-
-        await this.audit(userId, workspaceId, 'post.created', post.id, tx);
-
-        if (ready) {
-          await ensureOutboxEvent(tx, {
-            dedupeKey: outboxKeys.publish(post.id, post.revision),
-            eventType: 'POST_PUBLISH',
-            aggregateType: 'ScheduledPost',
-            aggregateId: post.id,
-            payload: {
-              postId: post.id,
-              revision: post.revision,
-              scheduledFor: value.publishNow ? null : scheduledFor.toISOString(),
-            },
-            scheduledFor: value.publishNow ? new Date() : scheduledFor,
-          });
-        }
-
-        createdPosts.push(post);
+          scheduledFor: value.publishNow ? now : scheduledFor,
+        }));
+        await tx.outboxEvent.createMany({ data: outboxRows, skipDuplicates: true });
       }
+
+      const createdPosts = await tx.scheduledPost.findMany({
+        where: { id: { in: postIds } },
+        select: this.listSelect,
+      });
 
       return { posts: createdPosts, isReady: ready };
     });
@@ -239,6 +330,7 @@ export class PostsService {
     }
     return { posts, count: posts.length };
   }
+
   async list(workspaceId: string, query: unknown) {
     const value = postListQuerySchema.parse(query);
     const rows = await this.prisma.scheduledPost.findMany({
@@ -251,7 +343,7 @@ export class PostsService {
           lte: value.to ? new Date(value.to) : undefined,
         },
       },
-      include: this.include,
+      select: this.listSelect,
       orderBy: [{ scheduledFor: 'asc' }, { id: 'asc' }],
       take: value.limit + 1,
       ...(value.cursor ? { cursor: { id: value.cursor }, skip: 1 } : {}),
@@ -261,20 +353,14 @@ export class PostsService {
     const dataWithUrls = await Promise.all(
       data.map(async (row) => {
         let previewUrl: string | null = null;
-        if (row.mediaAsset?.storageKey) {
-          try {
-            if (row.mediaAsset.type === 'VIDEO') {
-              const thumbKey = `${row.mediaAsset.storageKey}_thumb.webp`;
-              if (await this.storage.exists(thumbKey)) {
-                previewUrl = await this.storage.presignDownload(thumbKey, 3600);
-              } else {
-                previewUrl = await this.storage.presignDownload(row.mediaAsset.storageKey, 3600);
-              }
-            } else {
-              previewUrl = await this.storage.presignDownload(row.mediaAsset.storageKey, 3600);
+        if (row.mediaAsset) {
+          const previewKey = resolvePreviewKey(row.mediaAsset as any);
+          if (previewKey) {
+            try {
+              previewUrl = await this.storage.presignDownload(previewKey, 21600);
+            } catch {
+              previewUrl = null;
             }
-          } catch {
-            // Preview storage failures must not hide publication history.
           }
         }
         return { ...row, previewUrl };
@@ -282,32 +368,150 @@ export class PostsService {
     );
     return { data: dataWithUrls, nextCursor: hasMore ? data.at(-1)?.id : null };
   }
+
+  async calendar(workspaceId: string, query: unknown) {
+    const value = postCalendarQuerySchema.parse(query);
+    const from = new Date(value.from);
+    const to = new Date(value.to);
+
+    const posts = await this.prisma.scheduledPost.findMany({
+      where: {
+        workspaceId,
+        facebookPageId: value.pageId,
+        status: value.status ?? { not: 'CANCELLED' },
+        scheduledFor: {
+          gte: from,
+          lte: to,
+        },
+      },
+      select: {
+        id: true,
+        publicationGroupId: true,
+        message: true,
+        status: true,
+        scheduledFor: true,
+        publishedAt: true,
+        createdAt: true,
+        facebookPage: {
+          select: {
+            id: true,
+            name: true,
+            pictureUrl: true,
+          },
+        },
+        mediaAsset: {
+          select: {
+            id: true,
+            type: true,
+            status: true,
+            storageKey: true,
+            rawStorageKey: true,
+            processedStorageKey: true,
+            thumbnailStorageKey: true,
+          },
+        },
+      },
+      orderBy: [{ scheduledFor: 'asc' }, { id: 'asc' }],
+    });
+
+    const data = await Promise.all(
+      posts.map(async (p) => {
+        let previewUrl: string | null = null;
+        if (p.mediaAsset) {
+          const previewKey = resolvePreviewKey(p.mediaAsset as any);
+          if (previewKey) {
+            try {
+              previewUrl = await this.storage.presignDownload(previewKey, 21600);
+            } catch {
+              previewUrl = null;
+            }
+          }
+        }
+        return {
+          id: p.id,
+          publicationGroupId: p.publicationGroupId,
+          message: p.message,
+          status: p.status,
+          scheduledFor: p.scheduledFor,
+          publishedAt: p.publishedAt,
+          createdAt: p.createdAt,
+          previewUrl,
+          facebookPage: p.facebookPage,
+          mediaAsset: p.mediaAsset ? { id: p.mediaAsset.id, type: p.mediaAsset.type } : null,
+        };
+      }),
+    );
+
+    return { data };
+  }
+
+  async history(workspaceId: string, query: unknown) {
+    const value = postHistoryQuerySchema.parse(query);
+    const limit = value.limit;
+
+    const rows = await this.prisma.scheduledPost.findMany({
+      where: {
+        workspaceId,
+        facebookPageId: value.pageId,
+        status: {
+          in: ['PUBLISHED', 'COMPLETED', 'PUBLISH_FAILED', 'COMMENT_FAILED'],
+        },
+      },
+      select: this.listSelect,
+      orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      ...(value.cursor ? { cursor: { id: value.cursor }, skip: 1 } : {}),
+    });
+
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+
+    const data = await Promise.all(
+      items.map(async (row) => {
+        let previewUrl: string | null = null;
+        if (row.mediaAsset) {
+          const previewKey = resolvePreviewKey(row.mediaAsset as any);
+          if (previewKey) {
+            try {
+              previewUrl = await this.storage.presignDownload(previewKey, 21600);
+            } catch {
+              previewUrl = null;
+            }
+          }
+        }
+        return { ...row, previewUrl };
+      }),
+    );
+
+    return {
+      data,
+      nextCursor: hasMore ? items.at(-1)?.id : null,
+      hasMore,
+    };
+  }
+
   async get(workspaceId: string, id: string) {
     const post = await this.prisma.scheduledPost.findFirst({
       where: { id, workspaceId },
-      include: this.include,
+      include: this.detailInclude,
     });
     if (!post) throw new NotFoundException();
+
     let previewUrl: string | null = null;
-    let isVideoCleanedUp = false;
-    if (post.mediaAsset?.storageKey) {
-      try {
-        if (post.mediaAsset.type === 'VIDEO') {
-          const thumbKey = `${post.mediaAsset.storageKey}_thumb.webp`;
-          if (await this.storage.exists(thumbKey)) {
-            previewUrl = await this.storage.presignDownload(thumbKey, 3600);
-          } else {
-            previewUrl = await this.storage.presignDownload(post.mediaAsset.storageKey, 3600);
-          }
-          const rawExists = await this.storage.exists(post.mediaAsset.storageKey);
-          isVideoCleanedUp = !rawExists;
-        } else {
-          previewUrl = await this.storage.presignDownload(post.mediaAsset.storageKey, 3600);
+    if (post.mediaAsset) {
+      const previewKey = resolvePreviewKey(post.mediaAsset as any);
+      if (previewKey) {
+        try {
+          previewUrl = await this.storage.presignDownload(previewKey, 21600);
+        } catch {
+          previewUrl = null;
         }
-      } catch {
-        // The publication remains readable when its optional preview is unavailable.
       }
     }
+
+    const isVideoCleanedUp = Boolean(
+      post.mediaAsset?.processedDeletedAt || post.mediaAsset?.rawDeletedAt,
+    );
 
     let relatedPosts: any[] = [];
     if (post.mediaAssetId) {
@@ -577,6 +781,8 @@ export class PostsService {
         data: {
           scheduledFor: now,
           status: ready ? 'QUEUED' : 'WAITING_MEDIA',
+          publishRequestedAt: now,
+          lastProgressAt: now,
           revision: { increment: 1 },
           lastErrorCode: null,
           lastErrorMessage: null,
@@ -865,6 +1071,13 @@ export class PostsService {
       if (!media) return;
       const cleaned = await cleanupTerminalMediaAssets(this.storage, media);
       if (cleaned) {
+        await this.prisma.mediaAsset.update({
+          where: { id: media.id },
+          data: {
+            rawDeletedAt: new Date(),
+            processedDeletedAt: new Date(),
+          },
+        });
         log.info('Deleted video assets from R2. Preserved WebP thumbnail', {
           mediaAssetId: media.id,
         });

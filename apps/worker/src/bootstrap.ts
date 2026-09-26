@@ -12,10 +12,14 @@ setGlobalDispatcher(
 import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');
 import { parseServerEnv } from '@fanpage/config';
-import { PrismaClient, ensureOutboxEvent, rearmOutboxEvent } from '@fanpage/database';
+import {
+  PrismaClient,
+  ensureOutboxEvent,
+  releasePostsForValidatedMedia,
+} from '@fanpage/database';
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
-import type { PublishMediaJobV1, ProcessMediaJobV1 } from '@fanpage/contracts';
+import type { PublishMediaJobV1, ProcessMediaJob } from '@fanpage/contracts';
 import { jobIds, outboxKeys } from '@fanpage/contracts';
 import { Processors } from './processors';
 import { MediaProcessor } from './media-processor';
@@ -27,12 +31,12 @@ async function bootstrap() {
   const db = new PrismaClient();
   const connection = new IORedis(process.env.REDIS_URL!, { maxRetriesPerRequest: null });
   const queue = new Queue<PublishMediaJobV1>('facebook-publishing', { connection });
-  const mediaQueue = new Queue<ProcessMediaJobV1>('media-processing', { connection });
+  const mediaQueue = new Queue<ProcessMediaJob>('media-processing', { connection });
   const outboxRelay = new OutboxRelay(db, queue, mediaQueue, connection);
   await outboxRelay.start();
   const processors = new Processors(db, queue);
   const mediaProcessor = new MediaProcessor(db, new WorkerStorage());
-  const mediaWorker = new Worker<ProcessMediaJobV1>(
+  const mediaWorker = new Worker<ProcessMediaJob>(
     'media-processing',
     async (job) => {
       return runWithTraceContext(
@@ -193,36 +197,282 @@ async function bootstrap() {
         await processors.reconcilePost(post.id, post.revision);
       }
 
-      // 4. Auto-heal stuck PROCESSING_MEDIA posts (no update in last 60 seconds)
+      // 4. Watchdog for stuck PUBLISHING (> 2 min, facebookObjectId = null): mark PUBLISH_UNKNOWN and reconcile
+      const stuckPublishing = await db.scheduledPost.findMany({
+        where: {
+          status: 'PUBLISHING',
+          facebookObjectId: null,
+          OR: [
+            { publishingStartedAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
+            { publishingStartedAt: null, updatedAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
+          ],
+        },
+        select: { id: true, revision: true },
+      });
+      for (const post of stuckPublishing) {
+        await db.scheduledPost.updateMany({
+          where: {
+            id: post.id,
+            revision: post.revision,
+            status: 'PUBLISHING',
+            facebookObjectId: null,
+          },
+          data: {
+            status: 'PUBLISH_UNKNOWN',
+            lastErrorCode: 'PUBLISHING_TIMEOUT',
+            lastErrorMessage:
+              'La publicación tardó más de 2 minutos sin resolución. Se inició reconciliación.',
+          },
+        });
+        await processors.reconcilePost(post.id, post.revision);
+      }
+
+      // 5. Watchdog for stuck QUEUED (> 2 min, facebookObjectId = null): ensure POST_PUBLISH exists (do NOT bump revision!)
+      const stuckQueued = await db.scheduledPost.findMany({
+        where: {
+          status: 'QUEUED',
+          facebookObjectId: null,
+          OR: [
+            { publishRequestedAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
+            { publishRequestedAt: null, updatedAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
+          ],
+        },
+        select: { id: true, revision: true },
+      });
+      for (const post of stuckQueued) {
+        await ensureOutboxEvent(db, {
+          dedupeKey: outboxKeys.publish(post.id, post.revision),
+          eventType: 'POST_PUBLISH',
+          aggregateType: 'ScheduledPost',
+          aggregateId: post.id,
+          payload: {
+            postId: post.id,
+            revision: post.revision,
+            scheduledFor: null,
+          },
+          scheduledFor: now,
+        });
+      }
+
+      // 6. Watchdog for stuck WAITING_MEDIA (> 5 min)
+      const stuckWaitingMedia = await db.scheduledPost.findMany({
+        where: {
+          status: 'WAITING_MEDIA',
+          facebookObjectId: null,
+          OR: [
+            { lastProgressAt: { lt: new Date(now.getTime() - 5 * 60_000) } },
+            { lastProgressAt: null, updatedAt: { lt: new Date(now.getTime() - 5 * 60_000) } },
+          ],
+        },
+        include: { mediaAsset: true },
+      });
+      for (const post of stuckWaitingMedia) {
+        if (!post.mediaAsset || post.mediaAsset.status === 'DELETED') {
+          await db.scheduledPost.updateMany({
+            where: { id: post.id, revision: post.revision, status: 'WAITING_MEDIA' },
+            data: {
+              status: 'PUBLISH_FAILED',
+              lastErrorCode: 'MEDIA_MISSING',
+              lastErrorMessage: 'El archivo multimedia no existe o fue eliminado.',
+            },
+          });
+        } else if (post.mediaAsset.status === 'VALIDATED') {
+          await db.$transaction(async (tx) => {
+            await releasePostsForValidatedMedia(tx, post.mediaAsset!.id, now);
+          });
+        } else if (post.mediaAsset.status === 'FAILED') {
+          await db.scheduledPost.updateMany({
+            where: { id: post.id, revision: post.revision, status: 'WAITING_MEDIA' },
+            data: {
+              status: 'PUBLISH_FAILED',
+              lastErrorCode: 'MEDIA_PROCESSING_FAILED',
+              lastErrorMessage: 'El procesamiento del archivo multimedia falló.',
+            },
+          });
+        } else if (post.mediaAsset.status === 'UPLOADED') {
+          const jobId = jobIds.processMedia(
+            post.mediaAsset.id,
+            post.mediaAsset.processingGeneration,
+          );
+          const jobObj = await mediaQueue.getJob(jobId);
+          const state = jobObj ? await jobObj.getState() : 'missing';
+          if (!['active', 'waiting', 'delayed', 'prioritized'].includes(state)) {
+            await db.$transaction(async (tx) => {
+              const updated = await tx.mediaAsset.updateMany({
+                where: {
+                  id: post.mediaAsset!.id,
+                  status: 'UPLOADED',
+                  processingGeneration: post.mediaAsset!.processingGeneration,
+                },
+                data: {
+                  processingGeneration: { increment: 1 },
+                  processingQueuedAt: now,
+                },
+              });
+              if (updated.count === 1) {
+                const nextGen = post.mediaAsset!.processingGeneration + 1;
+                await ensureOutboxEvent(tx, {
+                  dedupeKey: outboxKeys.mediaProcess(post.mediaAsset!.id, nextGen),
+                  eventType: 'MEDIA_PROCESS',
+                  aggregateType: 'MediaAsset',
+                  aggregateId: post.mediaAsset!.id,
+                  payload: {
+                    mediaAssetId: post.mediaAsset!.id,
+                    workspaceId: post.mediaAsset!.workspaceId,
+                    generation: nextGen,
+                  },
+                  scheduledFor: now,
+                });
+              }
+            });
+          }
+        }
+      }
+
+      // 7. Watchdog for stuck UPLOADED / QUEUED MediaAssets (> 2 min)
+      const queuedMedia = await db.mediaAsset.findMany({
+        where: {
+          status: 'UPLOADED',
+          processingStatus: 'QUEUED',
+          OR: [
+            { processingQueuedAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
+            { processingQueuedAt: null, updatedAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
+          ],
+        },
+        select: {
+          id: true,
+          workspaceId: true,
+          processingGeneration: true,
+        },
+      });
+      for (const media of queuedMedia) {
+        const jobId = jobIds.processMedia(media.id, media.processingGeneration);
+        const jobObj = await mediaQueue.getJob(jobId);
+        const state = jobObj ? await jobObj.getState() : 'missing';
+        if (!['active', 'waiting', 'delayed', 'prioritized'].includes(state)) {
+          workerLogger.warn('media_queued_stuck_watchdog', {
+            mediaAssetId: media.id,
+            jobId,
+            state,
+            generation: media.processingGeneration,
+          });
+          await db.$transaction(async (tx) => {
+            const updated = await tx.mediaAsset.updateMany({
+              where: {
+                id: media.id,
+                status: 'UPLOADED',
+                processingGeneration: media.processingGeneration,
+              },
+              data: {
+                processingGeneration: { increment: 1 },
+                processingQueuedAt: now,
+              },
+            });
+            if (updated.count !== 1) return;
+
+            const nextGen = media.processingGeneration + 1;
+            await ensureOutboxEvent(tx, {
+              dedupeKey: outboxKeys.mediaProcess(media.id, nextGen),
+              eventType: 'MEDIA_PROCESS',
+              aggregateType: 'MediaAsset',
+              aggregateId: media.id,
+              payload: {
+                mediaAssetId: media.id,
+                workspaceId: media.workspaceId,
+                generation: nextGen,
+              },
+              scheduledFor: now,
+            });
+          });
+        }
+      }
+
+      // 8. Recover expired MediaAsset processing leases with generation + 1
+      const expiredMedia = await db.mediaAsset.findMany({
+        where: {
+          status: 'PROCESSING',
+          processingLeaseUntil: { lt: now },
+        },
+        select: {
+          id: true,
+          workspaceId: true,
+          processingGeneration: true,
+          processingLeaseId: true,
+        },
+      });
+      for (const media of expiredMedia) {
+        workerLogger.warn('media_lease_expired', {
+          mediaAssetId: media.id,
+          leaseId: media.processingLeaseId,
+          generation: media.processingGeneration,
+        });
+
+        await db.$transaction(async (tx) => {
+          const recovered = await tx.mediaAsset.updateMany({
+            where: {
+              id: media.id,
+              status: 'PROCESSING',
+              processingGeneration: media.processingGeneration,
+              processingLeaseUntil: { lt: now },
+            },
+            data: {
+              status: 'UPLOADED',
+              processingStatus: 'QUEUED',
+              processingGeneration: { increment: 1 },
+              processingQueuedAt: now,
+              processingLeaseId: null,
+              processingLeaseUntil: null,
+              processingError: 'Processing lease expired; automatically recovered.',
+            },
+          });
+
+          if (recovered.count !== 1) return;
+
+          const nextGen = media.processingGeneration + 1;
+          await ensureOutboxEvent(tx, {
+            dedupeKey: outboxKeys.mediaProcess(media.id, nextGen),
+            eventType: 'MEDIA_PROCESS',
+            aggregateType: 'MediaAsset',
+            aggregateId: media.id,
+            payload: {
+              mediaAssetId: media.id,
+              workspaceId: media.workspaceId,
+              generation: nextGen,
+            },
+            scheduledFor: now,
+          });
+        });
+        workerLogger.info('media_lease_recovered', { mediaAssetId: media.id });
+      }
+
+      // 9. Auto-heal stuck PROCESSING_MEDIA posts (> 2 min): ensure POST_MEDIA_CHECK Outbox event exists
       const stuckProcessing = await db.scheduledPost.findMany({
         where: {
           status: 'PROCESSING_MEDIA',
-          updatedAt: { lte: new Date(now.getTime() - 60000) },
+          facebookObjectId: { not: null },
+          OR: [
+            { lastProgressAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
+            { lastProgressAt: null, updatedAt: { lt: new Date(now.getTime() - 2 * 60_000) } },
+          ],
         },
         select: { id: true, revision: true },
       });
       for (const post of stuckProcessing) {
-        const oldJob = await queue.getJob(jobIds.process(post.id, post.revision));
-        if (oldJob) {
-          const state = await oldJob.getState();
-          if (['active', 'delayed', 'waiting'].includes(state)) continue;
-          await oldJob.remove().catch(() => {});
-        }
-        await queue.add(
-          'check-media-processing',
-          { version: 1, postId: post.id, revision: post.revision },
-          {
-            jobId: jobIds.process(post.id, post.revision),
-            priority: 5,
-            attempts: 15,
-            backoff: { type: 'exponential', delay: 10000 },
-            removeOnComplete: { age: 86400, count: 1000 },
-            removeOnFail: { age: 86400, count: 1000 },
+        await ensureOutboxEvent(db, {
+          dedupeKey: outboxKeys.metaCheck(post.id, post.revision, 1),
+          eventType: 'POST_MEDIA_CHECK',
+          aggregateType: 'ScheduledPost',
+          aggregateId: post.id,
+          payload: {
+            postId: post.id,
+            revision: post.revision,
+            round: 1,
           },
-        );
+          scheduledFor: now,
+        });
       }
 
-      // 5. Auto-heal temporary network/transient failures in PUBLISH_FAILED (created within last 2 hours)
+      // 10. Auto-heal temporary network/transient failures in PUBLISH_FAILED (keep SAME revision!)
       const transientFailed = await db.scheduledPost.findMany({
         where: {
           status: 'PUBLISH_FAILED',
@@ -250,20 +500,18 @@ async function bootstrap() {
             where: { id: post.id, revision: post.revision, status: 'PUBLISH_FAILED' },
             data: {
               status: 'QUEUED',
-              revision: { increment: 1 },
               lastErrorMessage: 'Auto-recuperando publicación por fallo transitorio...',
             },
           });
           if (updated.count === 1) {
-            const newRevision = post.revision + 1;
             await ensureOutboxEvent(db, {
-              dedupeKey: outboxKeys.publish(post.id, newRevision),
+              dedupeKey: outboxKeys.publish(post.id, post.revision),
               eventType: 'POST_PUBLISH',
               aggregateType: 'ScheduledPost',
               aggregateId: post.id,
               payload: {
                 postId: post.id,
-                revision: newRevision,
+                revision: post.revision,
                 scheduledFor: null,
               },
               scheduledFor: now,
@@ -272,72 +520,11 @@ async function bootstrap() {
         }
       }
 
-      // 7. Recover expired MediaAsset processing leases (Phase 2 & 3)
-      const expiredMedia = await db.mediaAsset.findMany({
-        where: {
-          status: 'PROCESSING',
-          processingLeaseUntil: { lt: now },
-        },
-        select: {
-          id: true,
-          workspaceId: true,
-          processingLeaseId: true,
-        },
-      });
-
-      for (const media of expiredMedia) {
-        workerLogger.warn('media_lease_expired', {
-          mediaAssetId: media.id,
-          leaseId: media.processingLeaseId,
-        });
-
-        await db.$transaction(async (tx) => {
-          const recovered = await tx.mediaAsset.updateMany({
-            where: {
-              id: media.id,
-              status: 'PROCESSING',
-              processingLeaseUntil: { lt: now },
-            },
-            data: {
-              status: 'UPLOADED',
-              processingStatus: 'QUEUED',
-              processingLeaseId: null,
-              processingLeaseUntil: null,
-              processingError: 'Processing lease expired; automatically recovered.',
-            },
-          });
-
-          if (recovered.count !== 1) return;
-
-          const dedupeKey = outboxKeys.mediaProcess(media.id);
-          const rearmed = await rearmOutboxEvent(tx, { dedupeKey, scheduledFor: now });
-          if (rearmed > 0) {
-            workerLogger.info('outbox_rearmed', {
-              dedupeKey,
-              mediaAssetId: media.id,
-              count: rearmed,
-            });
-          } else {
-            await ensureOutboxEvent(tx, {
-              dedupeKey,
-              eventType: 'MEDIA_PROCESS',
-              aggregateType: 'MediaAsset',
-              aggregateId: media.id,
-              payload: {
-                mediaAssetId: media.id,
-                workspaceId: media.workspaceId,
-              },
-              scheduledFor: now,
-            });
-          }
-        });
-        workerLogger.info('media_lease_recovered', { mediaAssetId: media.id });
-      }
-
-      // 6. Auto-heal stuck or failed comments
+      // 11. Auto-heal stuck or failed comments (exclude COMMENT_AMBIGUOUS_WRITE!)
       const stuckComments = await db.scheduledPost.findMany({
         where: {
           status: { in: ['COMMENT_PENDING', 'COMMENT_FAILED'] },
+          lastErrorCode: { not: 'COMMENT_AMBIGUOUS_WRITE' },
           firstComment: { not: null },
           facebookCommentId: null,
           updatedAt: { lte: new Date(now.getTime() - 60000) },
@@ -345,24 +532,14 @@ async function bootstrap() {
         select: { id: true, revision: true },
       });
       for (const post of stuckComments) {
-        const oldJob = await queue.getJob(jobIds.comment(post.id, post.revision));
-        if (oldJob) {
-          const state = await oldJob.getState();
-          if (['active', 'delayed', 'waiting'].includes(state)) continue;
-          await oldJob.remove().catch(() => {});
-        }
-        await queue.add(
-          'publish-first-comment',
-          { version: 1, postId: post.id, revision: post.revision },
-          {
-            jobId: jobIds.comment(post.id, post.revision),
-            priority: 3,
-            attempts: 3,
-            backoff: { type: 'exponential', delay: 5000 },
-            removeOnComplete: { age: 86400, count: 1000 },
-            removeOnFail: { age: 86400, count: 1000 },
-          },
-        );
+        await ensureOutboxEvent(db, {
+          dedupeKey: outboxKeys.comment(post.id, post.revision),
+          eventType: 'POST_COMMENT',
+          aggregateType: 'ScheduledPost',
+          aggregateId: post.id,
+          payload: { postId: post.id, revision: post.revision },
+          scheduledFor: now,
+        });
       }
     },
     { connection },

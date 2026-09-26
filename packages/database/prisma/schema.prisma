@@ -256,65 +256,82 @@ model PageSyncRun {
 }
 
 model MediaAsset {
-  id                  String          @id @default(cuid())
-  workspaceId         String
-  type                MediaType
-  status              MediaStatus     @default(PENDING_UPLOAD)
-  storageBucket       String
-  storageKey          String          @unique
-  rawStorageKey       String?
-  processedStorageKey String?
-  thumbnailStorageKey String?
-  processingStatus    String?
-  processingError     String?
-  processingLeaseId   String?
+  id                   String          @id @default(cuid())
+  workspaceId          String
+  type                 MediaType
+  status               MediaStatus     @default(PENDING_UPLOAD)
+  storageBucket        String
+  storageKey           String          @unique
+  rawStorageKey        String?
+  processedStorageKey  String?
+  thumbnailStorageKey  String?
+  processingStatus     String?
+  processingError      String?
+  processingGeneration Int             @default(0)
+  processingLeaseId    String?
   processingLeaseUntil DateTime?
-  processingStartedAt DateTime?
-  originalName        String
-  mimeType      String
-  sizeBytes     BigInt
-  checksum      String?
-  width         Int?
-  height        Int?
-  durationMs    Int?
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
-  workspace     Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  posts         ScheduledPost[]
+  processingQueuedAt   DateTime?
+  processingStartedAt  DateTime?
+  rawDeletedAt         DateTime?
+  processedDeletedAt   DateTime?
+  originalName         String
+  mimeType             String
+  sizeBytes            BigInt
+  checksum             String?
+  width                Int?
+  height               Int?
+  durationMs           Int?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+  workspace            Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  posts                ScheduledPost[]
 
   @@index([workspaceId, status])
+  @@index([status, processingLeaseUntil])
+  @@index([status, processingQueuedAt])
 }
 
 model ScheduledPost {
-  id                 String               @id @default(cuid())
-  workspaceId        String
-  facebookPageId     String
-  mediaAssetId       String
-  message            String
-  firstComment       String?
-  status             PostStatus           @default(DRAFT)
-  scheduledFor       DateTime?
-  timezone           String
-  revision           Int                  @default(1)
-  facebookObjectId   String?
-  facebookPostId     String?
-  facebookCommentId  String?
-  facebookPermalink  String?
-  publishedAt        DateTime?
-  commentPublishedAt DateTime?
-  lastErrorCode      String?
-  lastErrorMessage   String?
-  cancelledAt        DateTime?
-  createdAt          DateTime             @default(now())
-  updatedAt          DateTime             @updatedAt
-  workspace          Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  facebookPage       FacebookPage         @relation(fields: [facebookPageId], references: [id], onDelete: Restrict)
-  mediaAsset         MediaAsset           @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
-  attempts           PublicationAttempt[]
+  id                      String               @id @default(cuid())
+  workspaceId             String
+  facebookPageId          String
+  mediaAssetId            String
+  publicationGroupId      String?
+  message                 String
+  firstComment            String?
+  status                  PostStatus           @default(DRAFT)
+  scheduledFor            DateTime?
+  timezone                String
+  revision                Int                  @default(1)
+  publishRequestedAt      DateTime?
+  publishingStartedAt     DateTime?
+  metaProcessingStartedAt DateTime?
+  lastProgressAt          DateTime?
+  facebookObjectId        String?
+  facebookPostId          String?
+  facebookCommentId       String?
+  facebookPermalink       String?
+  publishedAt             DateTime?
+  commentPublishedAt      DateTime?
+  lastErrorCode           String?
+  lastErrorMessage        String?
+  cancelledAt             DateTime?
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
+  workspace               Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  facebookPage            FacebookPage         @relation(fields: [facebookPageId], references: [id], onDelete: Restrict)
+  mediaAsset              MediaAsset           @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
+  attempts                PublicationAttempt[]
 
   @@index([workspaceId, scheduledFor])
   @@index([status, scheduledFor])
   @@index([facebookPageId, status])
+  @@index([workspaceId, status, scheduledFor, id])
+  @@index([workspaceId, publishedAt, id])
+  @@index([workspaceId, createdAt, id])
+  @@index([mediaAssetId, createdAt, id])
+  @@index([status, updatedAt])
+  @@index([workspaceId, publicationGroupId])
 }
 
 model PublicationAttempt {

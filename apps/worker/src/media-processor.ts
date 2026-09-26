@@ -6,7 +6,7 @@ import type { PrismaClient } from '@fanpage/database';
 import { releasePostsForValidatedMedia } from '@fanpage/database';
 import { logger } from '@fanpage/logger';
 import type { Job } from 'bullmq';
-import type { ProcessMediaJobV1 } from '@fanpage/contracts';
+import type { ProcessMediaJob } from '@fanpage/contracts';
 import { WorkerStorage } from './storage';
 import { extractWebpThumbnail, optimizeVideo, validateAndExtractMetadata } from './video-optimizer';
 
@@ -34,23 +34,36 @@ export class MediaProcessor {
     },
   ) {}
 
-  async process(job: Job<ProcessMediaJobV1>) {
+  async process(job: Job<ProcessMediaJob>) {
     const { mediaAssetId, workspaceId } = job.data;
+    const jobGeneration = 'generation' in job.data ? job.data.generation : undefined;
+
     const media = await this.db.mediaAsset.findFirst({
       where: { id: mediaAssetId, workspaceId },
     });
 
     if (!media || media.status === 'DELETED') return;
 
+    if (jobGeneration !== undefined && media.processingGeneration !== jobGeneration) {
+      log.info('media_stale_generation_discarded', {
+        mediaAssetId,
+        jobGeneration,
+        currentGeneration: media.processingGeneration,
+      });
+      return;
+    }
+
+    const generation = jobGeneration ?? media.processingGeneration;
     const leaseId = randomUUID();
     const now = new Date();
     const leaseMs = Number(process.env.MEDIA_PROCESSING_LEASE_MS ?? 600000);
     const leaseUntil = new Date(now.getTime() + leaseMs);
 
-    // CAS lock with lease: only acquire if UPLOADED or if PROCESSING with an expired lease
+    // CAS lock with lease and generation: only acquire if UPLOADED or if PROCESSING with an expired lease
     const locked = await this.db.mediaAsset.updateMany({
       where: {
         id: media.id,
+        processingGeneration: generation,
         OR: [{ status: 'UPLOADED' }, { status: 'PROCESSING', processingLeaseUntil: { lt: now } }],
       },
       data: {
@@ -65,7 +78,7 @@ export class MediaProcessor {
 
     if (locked.count !== 1) return;
 
-    log.info('media_lease_acquired', { mediaAssetId: media.id, leaseId });
+    log.info('media_lease_acquired', { mediaAssetId: media.id, leaseId, generation });
 
     if (media.type === 'VIDEO') {
       await this.processVideo(
@@ -73,6 +86,7 @@ export class MediaProcessor {
         workspaceId,
         media.rawStorageKey ?? media.storageKey,
         leaseId,
+        generation,
         job,
       );
     } else {
@@ -81,6 +95,7 @@ export class MediaProcessor {
         workspaceId,
         media.rawStorageKey ?? media.storageKey,
         leaseId,
+        generation,
         job,
       );
     }
@@ -89,8 +104,9 @@ export class MediaProcessor {
   private async handleProcessingFailure(
     id: string,
     leaseId: string,
+    generation: number,
     err: unknown,
-    job?: Job<ProcessMediaJobV1>,
+    job?: Job<ProcessMediaJob>,
   ) {
     const safeMessage = err instanceof Error ? err.message : String(err);
     const errCode = (
@@ -99,17 +115,18 @@ export class MediaProcessor {
     if (errCode === 'FFMPEG_TIMEOUT') {
       log.error('media_processing_timeout', { mediaAssetId: id, leaseId });
     }
-    log.error('Failed processing media', err, { mediaAssetId: id, leaseId });
+    log.error('Failed processing media', err, { mediaAssetId: id, leaseId, generation });
     const maxAttempts = Number(job?.opts?.attempts ?? 1);
     const attemptsMade = Number(job?.attemptsMade ?? 0);
     const willRetry = isRetryableMediaError(err) && attemptsMade + 1 < maxAttempts;
 
     if (willRetry) {
-      // CAS check: only release and re-queue if this worker still holds the lease
+      // CAS check: only release and re-queue if this worker still holds the lease and matching generation
       const released = await this.db.mediaAsset.updateMany({
         where: {
           id,
           status: 'PROCESSING',
+          processingGeneration: generation,
           processingLeaseId: leaseId,
         },
         data: {
@@ -125,21 +142,23 @@ export class MediaProcessor {
         log.warn('media_stale_attempt_discarded', {
           mediaAssetId: id,
           leaseId,
-          reason: 'stale retry attempt lost lease',
+          generation,
+          reason: 'stale retry attempt lost lease or generation changed',
         });
         return;
       }
 
-      log.warn('media_processing_retry', { mediaAssetId: id, leaseId, error: safeMessage });
+      log.warn('media_processing_retry', { mediaAssetId: id, leaseId, generation, error: safeMessage });
       throw err;
     }
 
-    // Terminal failure: verify lease ownership before marking FAILED or updating dependent posts
+    // Terminal failure: verify lease ownership and generation before marking FAILED or updating dependent posts
     await this.db.$transaction(async (tx) => {
       const failed = await tx.mediaAsset.updateMany({
         where: {
           id,
           status: 'PROCESSING',
+          processingGeneration: generation,
           processingLeaseId: leaseId,
         },
         data: {
@@ -155,7 +174,8 @@ export class MediaProcessor {
         log.warn('media_stale_attempt_discarded', {
           mediaAssetId: id,
           leaseId,
-          reason: 'stale terminal attempt lost lease',
+          generation,
+          reason: 'stale terminal attempt lost lease or generation changed',
         });
         return;
       }
@@ -163,6 +183,7 @@ export class MediaProcessor {
       log.error('media_processing_terminal_failure', {
         mediaAssetId: id,
         leaseId,
+        generation,
         error: safeMessage,
       });
 
@@ -184,7 +205,7 @@ export class MediaProcessor {
     return;
   }
 
-  private startLeaseHeartbeat(id: string, leaseId: string) {
+  private startLeaseHeartbeat(id: string, leaseId: string, generation: number) {
     const intervalMs = Number(process.env.MEDIA_LEASE_HEARTBEAT_MS ?? 60000);
     const leaseMs = Number(process.env.MEDIA_PROCESSING_LEASE_MS ?? 600000);
 
@@ -194,6 +215,7 @@ export class MediaProcessor {
           where: {
             id,
             status: 'PROCESSING',
+            processingGeneration: generation,
             processingLeaseId: leaseId,
           },
           data: {
@@ -202,13 +224,14 @@ export class MediaProcessor {
         })
         .then((res) => {
           if (res.count === 1) {
-            log.info('media_lease_renewed', { mediaAssetId: id, leaseId });
+            log.info('media_lease_renewed', { mediaAssetId: id, leaseId, generation });
           }
         })
         .catch((error) => {
           log.warn('Failed to renew media lease', {
             mediaAssetId: id,
             leaseId,
+            generation,
             error: error instanceof Error ? error.message : String(error),
           });
         });
@@ -223,7 +246,8 @@ export class MediaProcessor {
     workspaceId: string,
     rawKey: string,
     leaseId: string,
-    job?: Job<ProcessMediaJobV1>,
+    generation: number,
+    job?: Job<ProcessMediaJob>,
   ) {
     try {
       const exists = await this.storage.exists(rawKey);
@@ -236,6 +260,7 @@ export class MediaProcessor {
           where: {
             id,
             status: 'PROCESSING',
+            processingGeneration: generation,
             processingLeaseId: leaseId,
           },
           data: {
@@ -259,6 +284,7 @@ export class MediaProcessor {
         log.warn('media_stale_attempt_discarded', {
           mediaAssetId: id,
           leaseId,
+          generation,
           reason: 'lease expired or superseded during image validation',
         });
         return;
@@ -271,7 +297,7 @@ export class MediaProcessor {
         });
       }
     } catch (err: any) {
-      await this.handleProcessingFailure(id, leaseId, err, job);
+      await this.handleProcessingFailure(id, leaseId, generation, err, job);
     }
   }
 
@@ -280,7 +306,8 @@ export class MediaProcessor {
     workspaceId: string,
     rawKey: string,
     leaseId: string,
-    job?: Job<ProcessMediaJobV1>,
+    generation: number,
+    job?: Job<ProcessMediaJob>,
   ) {
     // Unique isolated temporary directory per attempt (prevents collision across retries/processes)
     const attemptDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `fanpage-${id}-`));
@@ -291,7 +318,7 @@ export class MediaProcessor {
     const processedKey = `workspaces/${workspaceId}/media/${id}/processed/video.mp4`;
     const thumbKey = `workspaces/${workspaceId}/media/${id}/processed/thumb.webp`;
 
-    const heartbeat = this.startLeaseHeartbeat(id, leaseId);
+    const heartbeat = this.startLeaseHeartbeat(id, leaseId, generation);
 
     try {
       log.info('Downloading raw video from R2', { mediaAssetId: id, rawKey });
@@ -324,6 +351,7 @@ export class MediaProcessor {
           where: {
             id,
             status: 'PROCESSING',
+            processingGeneration: generation,
             processingLeaseId: leaseId,
           },
           data: {
@@ -354,6 +382,7 @@ export class MediaProcessor {
         log.warn('media_stale_attempt_discarded', {
           mediaAssetId: id,
           leaseId,
+          generation,
           reason: 'lease expired or superseded during video validation',
         });
         return;
@@ -368,7 +397,7 @@ export class MediaProcessor {
 
       log.info('Video successfully processed and marked VALIDATED', { mediaAssetId: id });
     } catch (err: any) {
-      await this.handleProcessingFailure(id, leaseId, err, job);
+      await this.handleProcessingFailure(id, leaseId, generation, err, job);
     } finally {
       clearInterval(heartbeat);
       await fs.promises.rm(attemptDir, { recursive: true, force: true }).catch(() => {});

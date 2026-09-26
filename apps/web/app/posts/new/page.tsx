@@ -250,11 +250,9 @@ export default function Composer() {
           : `¡Publicación programada! Redirigiendo al calendario…`,
       );
 
-      setTimeout(() => {
-        router.push(
-          `/calendar?date=${encodeURIComponent(new Date(targetDate).toISOString())}${highlightParam}`,
-        );
-      }, 700);
+      router.push(
+        `/calendar?date=${encodeURIComponent(new Date(targetDate).toISOString())}${highlightParam}`,
+      );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'No se pudo guardar la publicación.');
     } finally {

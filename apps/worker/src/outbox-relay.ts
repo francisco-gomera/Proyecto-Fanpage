@@ -4,12 +4,13 @@ import { Queue } from 'bullmq';
 import type IORedis from 'ioredis';
 import {
   jobIds,
-  type ProcessMediaJobV1,
+  type ProcessMediaJob,
   type PublishMediaJobV1,
   type PostPublishPayload,
   type PostCommentPayload,
   type PostCancelPayload,
   type MediaProcessPayload,
+  type PostMediaCheckPayload,
 } from '@fanpage/contracts';
 
 const log = logger.child({ context: 'OutboxRelay' });
@@ -22,7 +23,7 @@ export class OutboxRelay {
   constructor(
     private db: PrismaClient,
     private publishingQueue: Queue<PublishMediaJobV1>,
-    private mediaQueue: Queue<ProcessMediaJobV1>,
+    private mediaQueue: Queue<ProcessMediaJob>,
     private redis: IORedis,
   ) {}
 
@@ -32,13 +33,17 @@ export class OutboxRelay {
     try {
       this.subRedis = this.redis.duplicate();
       await this.subRedis.subscribe('outbox:notify');
-      this.subRedis.on('message', () => {
-        void this.processBatch();
+      this.subRedis.on('message', async () => {
+        for (let round = 0; round < 10; round++) {
+          const processed = await this.processBatch();
+          if (processed < 25) break;
+        }
       });
     } catch (err: any) {
       log.warn('Redis subscription failed, relying on poll loop', { error: err.message });
     }
 
+    const pollIntervalMs = Number(process.env.OUTBOX_POLL_INTERVAL_MS ?? 5000);
     const loop = async () => {
       if (!this.isRunning) return;
       try {
@@ -47,11 +52,11 @@ export class OutboxRelay {
         log.error('Error in poll loop', err);
       }
       if (this.isRunning) {
-        this.timer = setTimeout(loop, 1000);
+        this.timer = setTimeout(loop, pollIntervalMs);
       }
     };
     void loop();
-    log.info('Outbox relay started');
+    log.info('Outbox relay started', { pollIntervalMs });
   }
 
   async stop() {
@@ -200,14 +205,57 @@ export class OutboxRelay {
 
       case 'MEDIA_PROCESS': {
         const payload = event.payload as MediaProcessPayload;
-        await this.mediaQueue.add(
-          'process-media',
-          { version: 1, mediaAssetId: payload.mediaAssetId, workspaceId: payload.workspaceId },
+        const generation = payload.generation;
+        if (generation !== undefined) {
+          await this.mediaQueue.add(
+            'process-media',
+            {
+              version: 2,
+              mediaAssetId: payload.mediaAssetId,
+              workspaceId: payload.workspaceId,
+              generation,
+            },
+            {
+              jobId: jobIds.processMedia(payload.mediaAssetId, generation),
+              priority: 2,
+              attempts: 3,
+              backoff: { type: 'exponential', delay: 10000 },
+              removeOnComplete: { age: 86400, count: 1000 },
+              removeOnFail: { age: 86400, count: 1000 },
+            },
+          );
+        } else {
+          await this.mediaQueue.add(
+            'process-media',
+            { version: 1, mediaAssetId: payload.mediaAssetId, workspaceId: payload.workspaceId },
+            {
+              jobId: jobIds.processMedia(payload.mediaAssetId),
+              priority: 2,
+              attempts: 3,
+              backoff: { type: 'exponential', delay: 10000 },
+              removeOnComplete: { age: 86400, count: 1000 },
+              removeOnFail: { age: 86400, count: 1000 },
+            },
+          );
+        }
+        break;
+      }
+
+      case 'POST_MEDIA_CHECK': {
+        const payload = event.payload as PostMediaCheckPayload;
+        await this.publishingQueue.add(
+          'check-media-processing',
           {
-            jobId: jobIds.processMedia(payload.mediaAssetId),
-            priority: 2,
+            version: 1,
+            postId: payload.postId,
+            revision: payload.revision,
+            round: payload.round,
+          } as any,
+          {
+            jobId: jobIds.metaCheck(payload.postId, payload.revision, payload.round),
+            priority: 5,
             attempts: 3,
-            backoff: { type: 'exponential', delay: 10000 },
+            backoff: { type: 'fixed', delay: 5000 },
             removeOnComplete: { age: 86400, count: 1000 },
             removeOnFail: { age: 86400, count: 1000 },
           },
