@@ -73,6 +73,12 @@ export const serverEnvSchema = z
     MEDIA_JOB_LOCK_DURATION_MS: z.coerce.number().positive().default(300000),
     MEDIA_JOB_MAX_STALLED_COUNT: z.coerce.number().positive().default(2),
     FFMPEG_THREADS: z.coerce.number().positive().default(1),
+    FFMPEG_PRESET: z.string().default('veryfast'),
+    FFMPEG_CRF: z.string().default('23'),
+    VIDEO_SMART_PROCESSING_ENABLED: z
+      .string()
+      .optional()
+      .transform((value) => value !== 'false'),
     MEDIA_PROCESSING_LEASE_MS: z.coerce.number().int().positive().default(600000),
     MEDIA_LEASE_HEARTBEAT_MS: z.coerce.number().int().positive().default(60000),
     FFMPEG_TIMEOUT_MS: z.coerce.number().int().positive().default(900000),
@@ -206,6 +212,12 @@ export const workerEnvSchema = z
     MEDIA_JOB_LOCK_DURATION_MS: z.coerce.number().positive().default(300000),
     MEDIA_JOB_MAX_STALLED_COUNT: z.coerce.number().positive().default(2),
     FFMPEG_THREADS: z.coerce.number().positive().default(1),
+    FFMPEG_PRESET: z.string().default('veryfast'),
+    FFMPEG_CRF: z.string().default('23'),
+    VIDEO_SMART_PROCESSING_ENABLED: z
+      .string()
+      .optional()
+      .transform((value) => value !== 'false'),
     MEDIA_PROCESSING_LEASE_MS: z.coerce.number().int().positive().default(600000),
     MEDIA_LEASE_HEARTBEAT_MS: z.coerce.number().int().positive().default(60000),
     FFMPEG_TIMEOUT_MS: z.coerce.number().int().positive().default(900000),

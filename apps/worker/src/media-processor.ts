@@ -8,7 +8,13 @@ import { logger } from '@fanpage/logger';
 import type { Job } from 'bullmq';
 import type { ProcessMediaJob } from '@fanpage/contracts';
 import { WorkerStorage } from './storage';
-import { extractWebpThumbnail, optimizeVideo, validateAndExtractMetadata } from './video-optimizer';
+import {
+  extractWebpThumbnail,
+  optimizeVideo,
+  processVideoForPublication,
+  selectVideoProcessingStrategy,
+  validateAndExtractMetadata,
+} from './video-optimizer';
 
 const log = logger.child({ context: 'MediaProcessor' });
 
@@ -31,6 +37,7 @@ export class MediaProcessor {
       validateAndExtractMetadata,
       extractWebpThumbnail,
       optimizeVideo,
+      processVideoForPublication,
     },
   ) {}
 
@@ -324,32 +331,93 @@ export class MediaProcessor {
     const thumbKey = `workspaces/${workspaceId}/media/${id}/processed/thumb.webp`;
 
     const heartbeat = this.startLeaseHeartbeat(id, leaseId, generation);
+    const startedAt = performance.now();
+    let downloadMs = 0;
+    let probeMs = 0;
+    let thumbnailMs = 0;
+    let encodeMs = 0;
+    let uploadMs = 0;
 
     try {
       log.info('Downloading raw video from R2', { mediaAssetId: id, rawKey });
+      const tDownload = performance.now();
       await this.storage.downloadToFile(rawKey, inputPath);
+      downloadMs = Math.round(performance.now() - tDownload);
 
       // 1. Inspect and validate via ffprobe
+      const tProbe = performance.now();
       const meta = await this.optimizer.validateAndExtractMetadata(inputPath);
+      probeMs = Math.round(performance.now() - tProbe);
+
       if (!meta.valid) {
         throw new Error(meta.error || 'El archivo de vídeo no es válido o está dañado.');
       }
+
+      // Log strategy selection
+      const initialStrategy = selectVideoProcessingStrategy(meta);
+      log.info('media_video_processing_strategy_selected', {
+        mediaAssetId: id,
+        strategy: initialStrategy,
+        videoCodec: meta.videoCodec,
+        audioCodec: meta.audioCodec,
+        pixelFormat: meta.pixelFormat,
+        width: meta.width,
+        height: meta.height,
+        fps: meta.fps,
+      });
 
       const durationSec = meta.durationSec;
       const targetSec = durationSec > 1 ? durationSec * 0.5 : Math.max(0.1, durationSec * 0.5);
 
       // 2. Extract WebP thumbnail
+      const tThumb = performance.now();
       log.info('Generating WebP thumbnail', { mediaAssetId: id });
       await this.optimizer.extractWebpThumbnail(inputPath, thumbPath, targetSec);
       await this.storage.uploadFromFile(thumbKey, thumbPath, 'image/webp');
+      thumbnailMs = Math.round(performance.now() - tThumb);
 
-      // 3. Transcode and optimize video to MP4 (H.264 / AAC / faststart)
-      log.info('Transcoding and optimizing video for production', { mediaAssetId: id });
-      await this.optimizer.optimizeVideo(inputPath, outputPath);
+      // 3. Process video for production (smart remux / audio-only transcode / full transcode)
+      const tEncode = performance.now();
+      log.info('Processing video for production', { mediaAssetId: id, strategy: initialStrategy });
+      const processResult = (this.optimizer as any).processVideoForPublication
+        ? await (this.optimizer as any).processVideoForPublication(inputPath, outputPath, meta, id)
+        : await (async () => {
+            await this.optimizer.optimizeVideo(inputPath, outputPath);
+            return {
+              strategy: 'FULL_TRANSCODE' as const,
+              metadata: meta,
+              fallbackUsed: false,
+            };
+          })();
+      encodeMs = Math.round(performance.now() - tEncode);
 
       const stats = await fs.promises.stat(outputPath);
+      const inputStats = await fs.promises.stat(inputPath).catch(() => ({ size: 0 }));
+
       // Upload optimized video to processedStorageKey, keeping rawStorageKey intact!
+      const tUpload = performance.now();
       await this.storage.uploadFromFile(processedKey, outputPath, 'video/mp4');
+      uploadMs = Math.round(performance.now() - tUpload);
+
+      const totalMs = Math.round(performance.now() - startedAt);
+
+      log.info('media_video_processing_completed', {
+        mediaAssetId: id,
+        strategy: processResult.strategy,
+        fallbackUsed: processResult.fallbackUsed,
+        downloadMs,
+        probeMs,
+        thumbnailMs,
+        encodeMs,
+        uploadMs,
+        totalMs,
+        inputBytes: inputStats.size,
+        outputBytes: stats.size,
+        width: processResult.metadata.width ?? meta.width,
+        height: processResult.metadata.height ?? meta.height,
+        videoCodec: processResult.metadata.videoCodec ?? meta.videoCodec,
+        audioCodec: processResult.metadata.audioCodec ?? meta.audioCodec,
+      });
 
       const updated = await this.db.$transaction(async (tx) => {
         const res = await tx.mediaAsset.updateMany({
