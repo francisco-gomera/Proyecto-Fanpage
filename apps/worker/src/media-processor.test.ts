@@ -361,4 +361,188 @@ describe('MediaProcessor pipeline (P0.8, P0.9, P0.10, FASE 1, FASE 16)', () => {
 
     expect(expired).toHaveLength(0);
   });
+
+  describe('P0 Bulk Media Finalization (PLAN_FIX_BULK_MEDIA_FINALIZATION)', () => {
+    it('isRetryableMediaFinalizationError correctly classifies transient DB errors vs terminal errors', async () => {
+      const { isRetryableMediaFinalizationError } = await import('./media-processor');
+
+      expect(
+        isRetryableMediaFinalizationError({ code: 'P2028', message: 'Transaction already closed' }),
+      ).toBe(true);
+      expect(isRetryableMediaFinalizationError(new Error('Transaction not found'))).toBe(true);
+      expect(isRetryableMediaFinalizationError(new Error('Timed out waiting for connection'))).toBe(
+        true,
+      );
+      expect(isRetryableMediaFinalizationError({ code: 'ECONNRESET' })).toBe(true);
+
+      // Non-transient errors must NOT be classified as retryable DB finalization errors
+      expect(
+        isRetryableMediaFinalizationError(
+          new Error('El archivo no contiene un stream de vídeo válido.'),
+        ),
+      ).toBe(false);
+      expect(isRetryableMediaFinalizationError(new Error('Invalid video dimensions'))).toBe(false);
+      expect(isRetryableMediaFinalizationError(null)).toBe(false);
+    });
+
+    it('retries DB finalization without repeating download, FFmpeg, or upload when first attempt fails with P2028', async () => {
+      const media = {
+        id: 'media_retry_db',
+        workspaceId: 'w1',
+        type: 'VIDEO',
+        status: 'UPLOADED',
+        storageKey: 'workspaces/w1/media/media_retry_db/raw/source.mp4',
+        rawStorageKey: 'workspaces/w1/media/media_retry_db/raw/source.mp4',
+      };
+
+      let txAttempts = 0;
+      const db = {
+        $transaction: vi.fn().mockImplementation((fn: any) => {
+          txAttempts++;
+          if (txAttempts === 1) {
+            // First DB finalization attempt fails with P2028 (timeout / transaction closed)
+            const err = new Error('Transaction already closed: timeout was 5000ms');
+            (err as any).code = 'P2028';
+            return Promise.reject(err);
+          }
+          // Second attempt succeeds
+          return fn(db);
+        }),
+        mediaAsset: {
+          findFirst: vi.fn().mockResolvedValue(media),
+          updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
+        scheduledPost: {
+          findMany: vi.fn().mockResolvedValue([]),
+          updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+        outboxEvent: {
+          createMany: vi.fn().mockResolvedValue({ count: 0 }),
+          updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+      };
+
+      const storage = {
+        downloadToFile: vi.fn().mockResolvedValue(undefined),
+        uploadFromFile: vi.fn().mockResolvedValue(undefined),
+        exists: vi.fn().mockResolvedValue(true),
+      };
+
+      const optimizer = {
+        validateAndExtractMetadata: vi.fn().mockResolvedValue({
+          valid: true,
+          durationSec: 10,
+          width: 1280,
+          height: 720,
+          videoCodec: 'h264',
+          audioCodec: 'aac',
+        }),
+        extractWebpThumbnail: vi.fn().mockImplementation(async (_in, out) => {
+          await fs.promises.writeFile(out, 'thumb');
+        }),
+        optimizeVideo: vi.fn().mockImplementation(async (_in, out) => {
+          await fs.promises.writeFile(out, 'video');
+        }),
+      };
+
+      const processor = new MediaProcessor(db as never, storage as never, optimizer as never);
+      const job = {
+        data: { version: 1, mediaAssetId: 'media_retry_db', workspaceId: 'w1' },
+      } as any;
+
+      const outcome = await processor.process(job);
+
+      expect(outcome.status).toBe('VALIDATED');
+      // FFmpeg & probe executed only ONCE!
+      expect(storage.downloadToFile).toHaveBeenCalledTimes(1);
+      expect(optimizer.validateAndExtractMetadata).toHaveBeenCalledTimes(1);
+      expect(optimizer.optimizeVideo).toHaveBeenCalledTimes(1);
+      expect(storage.uploadFromFile).toHaveBeenCalledTimes(2); // 1 video + 1 thumb
+
+      // DB finalization transaction was retried and succeeded on attempt 2
+      expect(txAttempts).toBe(2);
+    });
+
+    it('when DB finalization retries are exhausted, leaves MediaAsset in UPLOADED/QUEUED and does NOT mark posts PUBLISH_FAILED', async () => {
+      const media = {
+        id: 'media_exhaust_db',
+        workspaceId: 'w1',
+        type: 'VIDEO',
+        status: 'UPLOADED',
+        storageKey: 'workspaces/w1/media/media_exhaust_db/raw/source.mp4',
+        rawStorageKey: 'workspaces/w1/media/media_exhaust_db/raw/source.mp4',
+      };
+
+      const db = {
+        $transaction: vi.fn().mockImplementation(() => {
+          const err = new Error('Transaction already closed: timeout was 5000ms');
+          (err as any).code = 'P2028';
+          return Promise.reject(err);
+        }),
+        mediaAsset: {
+          findFirst: vi.fn().mockResolvedValue(media),
+          updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
+        scheduledPost: {
+          findMany: vi.fn().mockResolvedValue([]),
+          updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+        outboxEvent: {
+          createMany: vi.fn().mockResolvedValue({ count: 0 }),
+          updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+      };
+
+      const storage = {
+        downloadToFile: vi.fn().mockResolvedValue(undefined),
+        uploadFromFile: vi.fn().mockResolvedValue(undefined),
+        exists: vi.fn().mockResolvedValue(true),
+      };
+
+      const optimizer = {
+        validateAndExtractMetadata: vi.fn().mockResolvedValue({
+          valid: true,
+          durationSec: 10,
+          width: 1280,
+          height: 720,
+          videoCodec: 'h264',
+          audioCodec: 'aac',
+        }),
+        extractWebpThumbnail: vi.fn().mockImplementation(async (_in, out) => {
+          await fs.promises.writeFile(out, 'thumb');
+        }),
+        optimizeVideo: vi.fn().mockImplementation(async (_in, out) => {
+          await fs.promises.writeFile(out, 'video');
+        }),
+      };
+
+      const processor = new MediaProcessor(db as never, storage as never, optimizer as never);
+      const job = {
+        data: { version: 1, mediaAssetId: 'media_exhaust_db', workspaceId: 'w1' },
+      } as any;
+
+      const outcome = await processor.process(job);
+
+      expect(outcome.status).toBe('TERMINAL_FAILURE');
+      if (outcome.status === 'TERMINAL_FAILURE') {
+        expect(outcome.phase).toBe('FINALIZE_DB');
+      }
+
+      // CRITICAL: ScheduledPost must NOT be marked PUBLISH_FAILED!
+      expect(db.scheduledPost.updateMany).not.toHaveBeenCalled();
+
+      // MediaAsset is left in UPLOADED/QUEUED with lease cleared
+      expect(db.mediaAsset.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'media_exhaust_db' }),
+          data: expect.objectContaining({
+            status: 'UPLOADED',
+            processingStatus: 'QUEUED',
+            processingLeaseId: null,
+            processingLeaseUntil: null,
+          }),
+        }),
+      );
+    });
+  });
 });

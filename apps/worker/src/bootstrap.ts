@@ -47,11 +47,27 @@ async function bootstrap() {
             jobId: job.id,
             mediaAssetId: job.data.mediaAssetId,
           });
-          await mediaProcessor.process(job);
-          workerLogger.info(`Completed media processing job ${job.name}`, {
-            jobId: job.id,
-            mediaAssetId: job.data.mediaAssetId,
-          });
+          const outcome = await mediaProcessor.process(job);
+          if (outcome?.status === 'VALIDATED') {
+            workerLogger.info(`Completed media processing job ${job.name}`, {
+              jobId: job.id,
+              mediaAssetId: job.data.mediaAssetId,
+            });
+          } else if (outcome?.status === 'TERMINAL_FAILURE') {
+            workerLogger.error(`Media processing ended in terminal failure for job ${job.name}`, {
+              jobId: job.id,
+              mediaAssetId: job.data.mediaAssetId,
+              phase: outcome.phase,
+            });
+          } else {
+            workerLogger.info(
+              `Media processing job ${job.name} finished with status ${outcome?.status ?? 'ignored'}`,
+              {
+                jobId: job.id,
+                mediaAssetId: job.data.mediaAssetId,
+              },
+            );
+          }
         },
       );
     },

@@ -175,11 +175,24 @@ describe('Media Lease and Multi-Page Publication Integration (FASE 17, 18, 19, 2
       scheduledPost: {
         findMany: vi.fn().mockResolvedValue(posts),
         updateMany: vi.fn().mockImplementation(async ({ where, data }: any) => {
-          updatedPostStatuses.set(where.id, data.status);
+          if (where.OR) {
+            for (const cond of where.OR) {
+              updatedPostStatuses.set(cond.id, data.status);
+            }
+            return { count: where.OR.length };
+          }
+          if (where.id) {
+            updatedPostStatuses.set(where.id, data.status);
+          }
           return { count: 1 };
         }),
       },
       outboxEvent: {
+        createMany: vi.fn().mockImplementation(async ({ data }: any) => {
+          outboxEvents.push(...data);
+          return { count: data.length };
+        }),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
         findUnique: vi.fn().mockResolvedValue(null),
         upsert: vi.fn().mockImplementation(async ({ create }: any) => {
           outboxEvents.push(create);
