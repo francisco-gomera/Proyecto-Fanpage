@@ -1,14 +1,22 @@
 import { ConflictException, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import IORedis from 'ioredis';
+import type IORedis from 'ioredis';
 import { jobIds, type PublishMediaJobV1 } from '@fanpage/contracts';
+import { createRedisClient } from '../common/redis-client';
 
 @Injectable()
 export class SchedulingService implements OnModuleDestroy {
-  private connection = new IORedis(process.env.REDIS_URL!, { maxRetriesPerRequest: null });
-  private queue = new Queue<PublishMediaJobV1>('facebook-publishing', {
-    connection: this.connection,
-  });
+  private connection: IORedis;
+  private queue: Queue<PublishMediaJobV1>;
+
+  constructor() {
+    this.connection = createRedisClient(process.env.REDIS_URL || 'redis://localhost:6379', {
+      label: 'SchedulingService',
+    });
+    this.queue = new Queue<PublishMediaJobV1>('facebook-publishing', {
+      connection: this.connection,
+    });
+  }
 
   async assertRetryAvailable(postId: string, revision: number, step: 'publish' | 'comment') {
     const job = await this.queue.getJob(jobIds[step](postId, revision));

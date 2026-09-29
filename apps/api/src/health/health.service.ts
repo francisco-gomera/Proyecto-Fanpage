@@ -5,8 +5,9 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import IORedis from 'ioredis';
+import type IORedis from 'ioredis';
 import { PrismaService } from '../common/prisma.service';
+import { createRedisClient } from '../common/redis-client';
 
 export interface HealthCheckResult {
   status: 'ok' | 'error';
@@ -30,12 +31,14 @@ export class HealthService implements OnModuleDestroy {
       this.redis = redisClient;
     } else if (process.env.REDIS_URL) {
       try {
-        this.redis = new IORedis(process.env.REDIS_URL, {
-          maxRetriesPerRequest: null,
+        this.redis = createRedisClient(process.env.REDIS_URL, {
           lazyConnect: true,
           connectTimeout: 2000,
+          label: 'HealthService',
         });
-        this.redis.connect().catch(() => {});
+        this.redis.connect().catch((err) => {
+          console.warn('[HealthService] Redis connection failed:', err.message);
+        });
       } catch {
         this.redis = null;
       }

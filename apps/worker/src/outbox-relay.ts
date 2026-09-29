@@ -32,6 +32,9 @@ export class OutboxRelay {
 
     try {
       this.subRedis = this.redis.duplicate();
+      this.subRedis.on('error', (err) => {
+        log.warn('OutboxRelay subscriber Redis error', { error: err.message });
+      });
       await this.subRedis.subscribe('outbox:notify');
       this.subRedis.on('message', async () => {
         for (let round = 0; round < 10; round++) {

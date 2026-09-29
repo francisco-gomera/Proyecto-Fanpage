@@ -1,6 +1,7 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import type { ThrottlerStorage } from '@nestjs/throttler';
-import IORedis from 'ioredis';
+import type IORedis from 'ioredis';
+import { createRedisClient } from './redis-client';
 
 export interface ThrottlerStorageRecord {
   totalHits: number;
@@ -20,9 +21,9 @@ export class RedisThrottlerStorage implements ThrottlerStorage, OnModuleDestroy 
   constructor() {
     if (process.env.REDIS_URL) {
       try {
-        this.redis = new IORedis(process.env.REDIS_URL, {
-          maxRetriesPerRequest: null,
+        this.redis = createRedisClient(process.env.REDIS_URL, {
           lazyConnect: true,
+          label: 'RedisThrottlerStorage',
         });
         this.redis.connect().catch((err) => {
           console.warn(

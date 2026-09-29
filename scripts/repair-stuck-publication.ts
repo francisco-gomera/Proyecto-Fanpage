@@ -33,7 +33,11 @@ async function main() {
 
   const db = new PrismaClient();
   const redisUrl = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
-  const connection = new IORedis(redisUrl, { maxRetriesPerRequest: null });
+  const url = new URL(redisUrl);
+  const connection = new IORedis(redisUrl, {
+    maxRetriesPerRequest: null,
+    ...(url.protocol === 'rediss:' ? { tls: { servername: url.hostname } } : {}),
+  });
   const publishQueue = new Queue('publishing', { connection });
   const mediaQueue = new Queue('media-processing', { connection });
 

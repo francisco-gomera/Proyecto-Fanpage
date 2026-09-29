@@ -11,7 +11,11 @@ async function main() {
   console.log(`[CleanupStalePublishJobs] Starting (Mode: ${dryRun ? 'DRY-RUN' : 'APPLY'})...`);
 
   const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
-  const connection = new IORedis(redisUrl, { maxRetriesPerRequest: null });
+  const url = new URL(redisUrl);
+  const connection = new IORedis(redisUrl, {
+    maxRetriesPerRequest: null,
+    ...(url.protocol === 'rediss:' ? { tls: { servername: url.hostname } } : {}),
+  });
   const db = new PrismaClient();
   const queue = new Queue<PublishMediaJobV1>('facebook-publishing', { connection });
 
