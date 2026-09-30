@@ -13,6 +13,7 @@ const requiredScopes = [
   'pages_read_engagement',
   'pages_manage_posts',
   'pages_manage_engagement',
+  'read_insights',
 ];
 
 @Injectable()

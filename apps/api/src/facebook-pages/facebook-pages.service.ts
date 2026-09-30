@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, type FacebookPage, type PageSyncTrigger } from '@fanpage/database';
 import {
+  canAnalyzePage,
   canCommentAsPage,
   canPublishToPage,
   selectPagesSchema,
@@ -22,6 +23,7 @@ const requiredScopes = [
   'pages_read_engagement',
   'pages_manage_posts',
   'pages_manage_engagement',
+  'read_insights',
 ];
 
 @Injectable()
@@ -385,6 +387,7 @@ export class FacebookPagesService {
       accessStatus: page.accessStatus,
       canPublish: canPublishToPage(page.grantedTasks),
       canComment: canCommentAsPage(page.grantedTasks),
+      canAnalyze: canAnalyzePage(page.grantedTasks),
       selectedAt: page.selectedAt?.toISOString() ?? null,
       lastSeenAt: page.lastSeenAt?.toISOString() ?? null,
       lastSyncedAt: page.lastSyncedAt?.toISOString() ?? null,

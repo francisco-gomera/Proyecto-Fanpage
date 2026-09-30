@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   canCommentAsPage,
   canPublishToPage,
+  canAnalyzePage,
+  analyticsQuerySchema,
   createPostBatchSchema,
   createPostSchema,
   jobIds,
@@ -29,6 +31,17 @@ describe('contracts', () => {
     expect(canPublishToPage(['CREATE_CONTENT'])).toBe(true);
     expect(canCommentAsPage(['MODERATE'])).toBe(true);
     expect(canPublishToPage(['ANALYZE'])).toBe(false);
+    expect(canAnalyzePage(['ANALYZE'])).toBe(true);
+    expect(canAnalyzePage(['CREATE_CONTENT'])).toBe(false);
+  });
+  it('validates analytics queries with default 28 days', () => {
+    expect(analyticsQuerySchema.parse({})).toEqual({ days: 28 });
+    expect(analyticsQuerySchema.parse({ days: '7', pageId: 'pg-1' })).toEqual({
+      days: 7,
+      pageId: 'pg-1',
+    });
+    expect(analyticsQuerySchema.parse({ days: 90 })).toEqual({ days: 90 });
+    expect(() => analyticsQuerySchema.parse({ days: 14 })).toThrow();
   });
   it('rejects duplicate onboarding selection', () =>
     expect(() => selectPagesSchema.parse({ pageIds: ['p1', 'p1'] })).toThrow());

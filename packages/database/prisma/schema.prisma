@@ -235,6 +235,8 @@ model FacebookPage {
   workspace            Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   metaConnection       MetaConnection      @relation(fields: [metaConnectionId], references: [id], onDelete: Cascade)
   posts                ScheduledPost[]
+  analyticsDaily       FacebookPageAnalyticsDaily[]
+  contentMetrics       FacebookPageContentMetric[]
 
   @@unique([metaConnectionId, facebookPageId])
   @@index([workspaceId, selectionStatus, accessStatus])
@@ -402,3 +404,39 @@ model OutboxEvent {
   @@index([status, scheduledFor])
   @@index([aggregateType, aggregateId])
 }
+
+model FacebookPageAnalyticsDaily {
+  id              String   @id @default(cuid())
+  facebookPageId  String
+  metricDate      DateTime
+  followersCount  Int?
+  viewsCount      BigInt?
+  collectedAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  facebookPage FacebookPage @relation(fields: [facebookPageId], references: [id], onDelete: Cascade)
+
+  @@unique([facebookPageId, metricDate])
+  @@index([metricDate])
+  @@index([facebookPageId, metricDate])
+}
+
+model FacebookPageContentMetric {
+  id                String   @id @default(cuid())
+  facebookPageId    String
+  providerPostId    String
+  providerCreatedAt DateTime
+  likeCount         Int      @default(0)
+  commentCount      Int      @default(0)
+  lastSeenAt        DateTime
+  lastSyncedAt      DateTime
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  facebookPage FacebookPage @relation(fields: [facebookPageId], references: [id], onDelete: Cascade)
+
+  @@unique([facebookPageId, providerPostId])
+  @@index([facebookPageId, providerCreatedAt])
+}
+

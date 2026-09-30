@@ -130,6 +130,7 @@ export type SafeFacebookPageDto = {
   accessStatus: (typeof pageAccessStatuses)[number];
   canPublish: boolean;
   canComment: boolean;
+  canAnalyze: boolean;
   selectedAt: string | null;
   lastSeenAt: string | null;
   lastSyncedAt: string | null;
@@ -141,6 +142,61 @@ export const canPublishToPage = (tasks: readonly string[]) =>
   tasks.some((task) => publishTasks.has(task));
 export const canCommentAsPage = (tasks: readonly string[]) =>
   tasks.some((task) => commentTasks.has(task));
+export const canAnalyzePage = (tasks: readonly string[]) =>
+  tasks.includes('ANALYZE') || tasks.includes('MANAGE') || tasks.includes('ADMINISTER');
+
+export const analyticsPeriods = [7, 28, 90] as const;
+export type AnalyticsPeriod = (typeof analyticsPeriods)[number];
+
+export const analyticsQuerySchema = z.object({
+  days: z.coerce
+    .number()
+    .pipe(z.union([z.literal(7), z.literal(28), z.literal(90)]))
+    .default(28),
+  pageId: z.string().min(1).optional(),
+});
+export type AnalyticsQueryInput = z.infer<typeof analyticsQuerySchema>;
+
+export type AnalyticsDailyViewDto = {
+  date: string;
+  views: number;
+};
+
+export type AnalyticsPageSummaryDto = {
+  id: string;
+  facebookPageId: string;
+  name: string;
+  pictureUrl: string | null;
+  analyticsAvailable: boolean;
+  followersCurrent: number | null;
+  publications: number;
+  likes: number;
+  comments: number;
+  views: number;
+  lastCollectedAt: string | null;
+};
+
+export type AnalyticsDashboardDto = {
+  range: {
+    days: 7 | 28 | 90;
+    from: string;
+    to: string;
+  };
+  generatedAt: string;
+  freshness: {
+    lastCollectedAt: string | null;
+    stale: boolean;
+  };
+  totals: {
+    followersCurrent: number;
+    publications: number;
+    likes: number;
+    comments: number;
+    views: number;
+  };
+  viewsDaily: AnalyticsDailyViewDto[];
+  pages: AnalyticsPageSummaryDto[];
+};
 
 export type PublishMediaJobV1 = { version: 1; postId: string; revision: number };
 export type MetaErrorCategory =

@@ -8,6 +8,25 @@ type GraphError = {
   error?: { code?: number; error_subcode?: number; is_transient?: boolean; fbtrace_id?: string };
 };
 
+const INSIGHTS_VIEWS_METRIC = process.env.META_INSIGHTS_VIEWS_METRIC || 'page_media_view';
+
+export type PageAnalyticsProfile = {
+  id: string;
+  followersCount: number | null;
+};
+
+export type PublishedPostMetric = {
+  providerPostId: string;
+  createdAt: Date;
+  likeCount: number;
+  commentCount: number;
+};
+
+export type DailyPageView = {
+  date: Date;
+  views: bigint;
+};
+
 function decodeBody(buffer: Buffer, encodingHeader: string | null): Buffer {
   const encoding = encodingHeader?.toLowerCase().trim();
 
@@ -102,29 +121,51 @@ export class MetaGraphClient {
   private proof(token: string) {
     return createHmac('sha256', process.env.META_APP_SECRET!).update(token).digest('hex');
   }
-  private async request<T>(path: string, init: RequestInit & { token?: string } = {}): Promise<T> {
-    const url = new URL(`${this.baseUrl}/${path.replace(/^\//, '')}`);
-    const { token, ...requestInit } = init;
-    if (token) {
-      url.searchParams.set('access_token', token);
-      url.searchParams.set('appsecret_proof', this.proof(token));
+  private async request<T>(
+    path: string,
+    init: RequestInit & { token?: string; retries?: number } = {},
+  ): Promise<T> {
+    const maxRetries = init.retries ?? 0;
+    let attempt = 0;
+
+    while (true) {
+      try {
+        const url = new URL(`${this.baseUrl}/${path.replace(/^\//, '')}`);
+        const { token, retries, ...requestInit } = init;
+        if (token) {
+          url.searchParams.set('access_token', token);
+          url.searchParams.set('appsecret_proof', this.proof(token));
+        }
+        const response = await fetch(url, {
+          ...requestInit,
+          headers: {
+            accept: 'application/json',
+            'accept-encoding': 'identity',
+            ...requestInit.headers,
+          },
+        });
+        const body = await parseJsonResponse<T & GraphError>(response);
+        if (!response.ok || body.error)
+          throw this.normalize(
+            body.error,
+            response.status,
+            response.headers.get('x-fb-trace-id') ?? undefined,
+          );
+        return body;
+      } catch (error: any) {
+        if (
+          attempt < maxRetries &&
+          error &&
+          typeof error === 'object' &&
+          (error.isTransient || error.category === 'RATE_LIMIT' || error.category === 'TRANSIENT')
+        ) {
+          attempt++;
+          await new Promise((r) => setTimeout(r, Math.min(500 * Math.pow(2, attempt), 3000)));
+          continue;
+        }
+        throw error;
+      }
     }
-    const response = await fetch(url, {
-      ...requestInit,
-      headers: {
-        accept: 'application/json',
-        'accept-encoding': 'identity',
-        ...requestInit.headers,
-      },
-    });
-    const body = await parseJsonResponse<T & GraphError>(response);
-    if (!response.ok || body.error)
-      throw this.normalize(
-        body.error,
-        response.status,
-        response.headers.get('x-fb-trace-id') ?? undefined,
-      );
-    return body;
   }
   private normalize(error: GraphError['error'], status: number, requestId?: string): MetaApiError {
     const auth = status === 401 || error?.code === 190;
@@ -237,5 +278,167 @@ export class MetaGraphClient {
       path = `me/accounts?fields=id,name,access_token,tasks,picture&limit=100&after=${encodeURIComponent(after)}`;
     }
     return pages;
+  }
+
+  async getPageAnalyticsProfile(pageId: string, pageToken: string): Promise<PageAnalyticsProfile> {
+    const data = await this.request<{
+      id: string;
+      followers_count?: number;
+    }>(`${pageId}?fields=id,followers_count`, { token: pageToken, retries: 2 });
+
+    return {
+      id: data.id,
+      followersCount: typeof data.followers_count === 'number' ? data.followers_count : null,
+    };
+  }
+
+  async listPublishedPostMetrics(params: {
+    pageId: string;
+    pageToken: string;
+    since?: Date;
+    until?: Date;
+  }): Promise<PublishedPostMetric[]> {
+    type PostItem = {
+      id: string;
+      created_time: string;
+      reactions?: {
+        summary?: {
+          total_count?: number;
+        };
+      };
+      comments?: {
+        summary?: {
+          total_count?: number;
+        };
+      };
+    };
+
+    type PostResponse = {
+      data: PostItem[];
+      paging?: {
+        cursors?: {
+          after?: string;
+        };
+        next?: string;
+      };
+    };
+
+    const metrics: PublishedPostMetric[] = [];
+    const seenCursors = new Set<string>();
+
+    const queryParams = new URLSearchParams({
+      fields:
+        'id,created_time,reactions.type(LIKE).limit(0).summary(total_count),comments.limit(0).summary(true)',
+      limit: '100',
+    });
+    if (params.since) {
+      queryParams.set('since', String(Math.floor(params.since.getTime() / 1000)));
+    }
+    if (params.until) {
+      queryParams.set('until', String(Math.floor(params.until.getTime() / 1000)));
+    }
+
+    let path = `${params.pageId}/published_posts?${queryParams.toString()}`;
+
+    while (path) {
+      const response: PostResponse = await this.request<PostResponse>(path, {
+        token: params.pageToken,
+        retries: 2,
+      });
+
+      for (const item of response.data ?? []) {
+        metrics.push({
+          providerPostId: item.id,
+          createdAt: new Date(item.created_time),
+          likeCount: item.reactions?.summary?.total_count ?? 0,
+          commentCount: item.comments?.summary?.total_count ?? 0,
+        });
+      }
+
+      const after: string | undefined = response.paging?.cursors?.after;
+      if (!response.paging?.next || !after || seenCursors.has(after)) break;
+      seenCursors.add(after);
+
+      queryParams.set('after', after);
+      path = `${params.pageId}/published_posts?${queryParams.toString()}`;
+    }
+
+    return metrics;
+  }
+
+  async getDailyPageViews(params: {
+    pageId: string;
+    pageToken: string;
+    since?: Date;
+    until?: Date;
+  }): Promise<DailyPageView[]> {
+    type InsightsValue = {
+      value: number | Record<string, number>;
+      end_time: string;
+    };
+    type InsightsItem = {
+      name: string;
+      period: string;
+      values: InsightsValue[];
+    };
+    type InsightsResponse = {
+      data: InsightsItem[];
+    };
+
+    const queryParams = new URLSearchParams({
+      metric: INSIGHTS_VIEWS_METRIC,
+      period: 'day',
+    });
+    if (params.since) {
+      queryParams.set('since', String(Math.floor(params.since.getTime() / 1000)));
+    }
+    if (params.until) {
+      queryParams.set('until', String(Math.floor(params.until.getTime() / 1000)));
+    }
+
+    const path = `${params.pageId}/insights?${queryParams.toString()}`;
+    const result: DailyPageView[] = [];
+
+    try {
+      const response = await this.request<InsightsResponse>(path, {
+        token: params.pageToken,
+        retries: 2,
+      });
+      const metricItem =
+        response.data?.find((item) => item.name === INSIGHTS_VIEWS_METRIC) ?? response.data?.[0];
+
+      if (metricItem?.values) {
+        for (const item of metricItem.values) {
+          const rawDate = new Date(item.end_time);
+          const date = new Date(
+            Date.UTC(rawDate.getUTCFullYear(), rawDate.getUTCMonth(), rawDate.getUTCDate()),
+          );
+
+          let val = 0;
+          if (typeof item.value === 'number') {
+            val = item.value;
+          } else if (item.value && typeof item.value === 'object') {
+            val = Object.values(item.value).reduce((sum, v) => sum + (Number(v) || 0), 0);
+          }
+
+          result.push({
+            date,
+            views: BigInt(Math.max(0, Math.floor(val))),
+          });
+        }
+      }
+    } catch (error: any) {
+      if (error && typeof error === 'object' && error.category === 'PERMISSION') {
+        const enrichedError: MetaApiError = {
+          ...error,
+          code: 'ANALYTICS_PERMISSION_REQUIRED',
+          userMessage: 'Reautoriza Facebook para habilitar Analíticas.',
+        };
+        throw enrichedError;
+      }
+      throw error;
+    }
+
+    return result;
   }
 }

@@ -8,12 +8,14 @@ import {
   Settings,
   PlusCircle,
   Layers,
+  BarChart3,
   ExternalLink,
   Sparkles,
 } from 'lucide-react';
 
 const links = [
   { href: '/pages', label: 'Facebook Pages', icon: Layers },
+  { href: '/analytics', label: 'Analíticas', icon: BarChart3 },
   { href: '/posts/new', label: 'Nueva publicación', icon: PlusCircle, badge: 'Crear' },
   { href: '/calendar', label: 'Calendario', icon: CalendarDays },
   { href: '/history', label: 'Historial', icon: History },
