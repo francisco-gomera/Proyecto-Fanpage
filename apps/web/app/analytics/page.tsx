@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, Suspense } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
 import {
@@ -17,6 +17,9 @@ import {
   ShieldAlert,
   Sparkles,
   Layers,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import type { AnalyticsDashboardDto, SafeFacebookPageDto } from '@fanpage/contracts';
 import { AppShell } from '../../components/app-shell';
@@ -42,6 +45,52 @@ function AnalyticsContent() {
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  type SortField = 'followers' | 'publications' | 'likes' | 'comments' | 'views' | 'name';
+  type SortDirection = 'asc' | 'desc';
+
+  const [sortField, setSortField] = useState<SortField>('followers');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
+
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortField(field);
+      setSortDirection('desc');
+    }
+  };
+
+  const sortedPages = useMemo(() => {
+    if (!dashboard?.pages) return [];
+    return [...dashboard.pages].sort((a, b) => {
+      let comparison = 0;
+      switch (sortField) {
+        case 'followers': {
+          const aVal = a.followersCurrent ?? -1;
+          const bVal = b.followersCurrent ?? -1;
+          comparison = aVal - bVal;
+          break;
+        }
+        case 'publications':
+          comparison = a.publications - b.publications;
+          break;
+        case 'likes':
+          comparison = a.likes - b.likes;
+          break;
+        case 'comments':
+          comparison = a.comments - b.comments;
+          break;
+        case 'views':
+          comparison = a.views - b.views;
+          break;
+        case 'name':
+          comparison = a.name.localeCompare(b.name);
+          break;
+      }
+      return sortDirection === 'desc' ? -comparison : comparison;
+    });
+  }, [dashboard?.pages, sortField, sortDirection]);
 
   const loadData = useCallback(async (period: number, pageId: string) => {
     setLoading(true);
@@ -389,17 +438,89 @@ function AnalyticsContent() {
                 <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13.5px' }}>
                   <thead>
                     <tr style={{ borderBottom: '2px solid var(--line)', color: 'var(--muted)', fontWeight: 700 }}>
-                      <th style={{ padding: '12px 14px' }}>Page</th>
+                      <th
+                        onClick={() => toggleSort('name')}
+                        style={{ padding: '12px 14px', cursor: 'pointer', userSelect: 'none' }}
+                      >
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ color: sortField === 'name' ? 'var(--primary)' : 'inherit' }}>Page</span>
+                          {sortField === 'name' ? (
+                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                          ) : (
+                            <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
+                          )}
+                        </div>
+                      </th>
                       <th style={{ padding: '12px 14px' }}>Estado</th>
-                      <th style={{ padding: '12px 14px', textAlign: 'right' }}>Seguidores</th>
-                      <th style={{ padding: '12px 14px', textAlign: 'right' }}>Posts</th>
-                      <th style={{ padding: '12px 14px', textAlign: 'right' }}>Me gusta</th>
-                      <th style={{ padding: '12px 14px', textAlign: 'right' }}>Comentarios</th>
-                      <th style={{ padding: '12px 14px', textAlign: 'right' }}>Views</th>
+                      <th
+                        onClick={() => toggleSort('followers')}
+                        style={{ padding: '12px 14px', textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                      >
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
+                          <span style={{ color: sortField === 'followers' ? 'var(--primary)' : 'inherit' }}>Seguidores</span>
+                          {sortField === 'followers' ? (
+                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                          ) : (
+                            <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
+                          )}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => toggleSort('publications')}
+                        style={{ padding: '12px 14px', textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                      >
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
+                          <span style={{ color: sortField === 'publications' ? 'var(--primary)' : 'inherit' }}>Posts</span>
+                          {sortField === 'publications' ? (
+                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                          ) : (
+                            <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
+                          )}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => toggleSort('likes')}
+                        style={{ padding: '12px 14px', textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                      >
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
+                          <span style={{ color: sortField === 'likes' ? 'var(--primary)' : 'inherit' }}>Me gusta</span>
+                          {sortField === 'likes' ? (
+                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                          ) : (
+                            <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
+                          )}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => toggleSort('comments')}
+                        style={{ padding: '12px 14px', textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                      >
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
+                          <span style={{ color: sortField === 'comments' ? 'var(--primary)' : 'inherit' }}>Comentarios</span>
+                          {sortField === 'comments' ? (
+                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                          ) : (
+                            <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
+                          )}
+                        </div>
+                      </th>
+                      <th
+                        onClick={() => toggleSort('views')}
+                        style={{ padding: '12px 14px', textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                      >
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
+                          <span style={{ color: sortField === 'views' ? 'var(--primary)' : 'inherit' }}>Views</span>
+                          {sortField === 'views' ? (
+                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                          ) : (
+                            <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
+                          )}
+                        </div>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {dashboard.pages.map((p) => (
+                    {sortedPages.map((p) => (
                       <tr key={p.id} style={{ borderBottom: '1px solid var(--line-subtle)', transition: 'background 0.15s ease' }}>
                         <td style={{ padding: '14px 14px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
