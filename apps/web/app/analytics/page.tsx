@@ -20,8 +20,13 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  CheckCircle2,
 } from 'lucide-react';
-import type { AnalyticsDashboardDto, SafeFacebookPageDto } from '@fanpage/contracts';
+import type {
+  AnalyticsDashboardDto,
+  SafeFacebookPageDto,
+  AnalyticsSyncStatusDto,
+} from '@fanpage/contracts';
 import { AppShell } from '../../components/app-shell';
 import { ViewsLineChart } from '../../components/analytics/views-line-chart';
 import { api } from '../../lib/api';
@@ -43,6 +48,8 @@ function AnalyticsContent() {
   const [pages, setPages] = useState<SafeFacebookPageDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [syncRun, setSyncRun] = useState<AnalyticsSyncStatusDto | null>(null);
+  const pollTimerRef = React.useRef<NodeJS.Timeout | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -125,23 +132,106 @@ function AnalyticsContent() {
     router.replace(`/analytics${query ? `?${query}` : ''}`);
   };
 
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  const pollRun = useCallback(
+    (runId: string) => {
+      stopPolling();
+      pollTimerRef.current = setInterval(async () => {
+        try {
+          const res = await api<{ run: AnalyticsSyncStatusDto }>(`/analytics/sync/${runId}`);
+          const run = res.run;
+          setSyncRun(run);
+
+          if (run.status === 'SUCCEEDED') {
+            stopPolling();
+            setSyncing(false);
+            setNotice('Sincronización completada exitosamente.');
+            void loadData(days, selectedPageId);
+          } else if (run.status === 'PARTIAL') {
+            stopPolling();
+            setSyncing(false);
+            setNotice('Sincronización completada parcialmente. Algunas páginas requirieron reautorización.');
+            void loadData(days, selectedPageId);
+          } else if (run.status === 'FAILED') {
+            stopPolling();
+            setSyncing(false);
+            setError('La sincronización de analíticas no pudo completarse.');
+          }
+        } catch {
+          // Keep polling or let user retry
+        }
+      }, 2500);
+    },
+    [stopPolling, days, selectedPageId, loadData],
+  );
+
+  useEffect(() => {
+    api<{ run: AnalyticsSyncStatusDto | null }>('/analytics/sync/latest')
+      .then((res) => {
+        if (res.run) {
+          setSyncRun(res.run);
+          if (res.run.status === 'PENDING' || res.run.status === 'RUNNING') {
+            setSyncing(true);
+            pollRun(res.run.id);
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      stopPolling();
+    };
+  }, [pollRun, stopPolling]);
+
   const handleManualSync = async () => {
     setSyncing(true);
     setNotice(null);
     setError(null);
     try {
-      const res = await api<{ ok: boolean; report: { pagesSucceeded: number; pagesAttempted: number } }>(
-        '/analytics/sync',
-        { method: 'POST' },
-      );
-      setNotice(
-        `Sincronización completada: ${res.report.pagesSucceeded} de ${res.report.pagesAttempted} páginas actualizadas.`,
-      );
-      await loadData(days, selectedPageId);
+      const res = await api<{
+        accepted: boolean;
+        runId: string;
+        status: string;
+        pagesTotal: number;
+      }>('/analytics/sync', {
+        method: 'POST',
+        body: JSON.stringify(selectedPageId ? { pageId: selectedPageId } : {}),
+      });
+
+      setSyncRun({
+        id: res.runId,
+        status: 'PENDING',
+        trigger: 'MANUAL',
+        requestedPageId: selectedPageId || null,
+        progress: {
+          total: res.pagesTotal,
+          processed: 0,
+          succeeded: 0,
+          partial: 0,
+          failed: 0,
+          percent: 0,
+        },
+        counts: {
+          followersSucceeded: 0,
+          postsSucceeded: 0,
+          viewsSucceeded: 0,
+        },
+        requestedAt: new Date().toISOString(),
+        startedAt: null,
+        completedAt: null,
+        heartbeatAt: null,
+      });
+
+      pollRun(res.runId);
     } catch (err: any) {
-      setError(err?.message || 'Error al ejecutar sincronización manual con Meta.');
-    } finally {
       setSyncing(false);
+      setError(err?.message || 'Error al iniciar la sincronización.');
     }
   };
 
@@ -192,11 +282,150 @@ function AnalyticsContent() {
               className="btn secondary"
               style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '13px', padding: '9px 14px' }}
             >
-              <RefreshCw size={15} className={syncing ? 'animate-spin' : ''} style={{ animation: syncing ? 'spin 1s linear infinite' : 'none' }} />
-              {syncing ? 'Sincronizando...' : 'Sincronizar ahora'}
+              <RefreshCw
+                size={15}
+                className={syncing ? 'animate-spin' : ''}
+                style={{ animation: syncing ? 'spin 1s linear infinite' : 'none' }}
+              />
+              {syncing
+                ? syncRun
+                  ? `Sincronizando (${syncRun.progress.percent}%)`
+                  : 'Sincronizando...'
+                : 'Sincronizar ahora'}
             </button>
           </div>
         </div>
+
+        {/* Sync Progress Card */}
+        {syncRun &&
+          (syncRun.status === 'PENDING' ||
+            syncRun.status === 'RUNNING' ||
+            syncRun.status === 'PARTIAL' ||
+            syncRun.status === 'FAILED' ||
+            (syncRun.status === 'SUCCEEDED' && syncing)) && (
+            <div
+              style={{
+                background: '#ffffff',
+                border: '1px solid var(--line)',
+                borderRadius: '16px',
+                padding: '18px 22px',
+                marginBottom: '24px',
+                boxShadow: 'var(--shadow-sm)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  {syncRun.status === 'PENDING' || syncRun.status === 'RUNNING' ? (
+                    <RefreshCw
+                      size={18}
+                      color="var(--primary)"
+                      style={{ animation: 'spin 1s linear infinite' }}
+                    />
+                  ) : syncRun.status === 'SUCCEEDED' ? (
+                    <CheckCircle2 size={18} color="#16a34a" />
+                  ) : (
+                    <AlertTriangle size={18} color={syncRun.status === 'FAILED' ? '#ef4444' : '#d97706'} />
+                  )}
+                  <span style={{ fontWeight: 800, fontSize: '15px', color: 'var(--ink)' }}>
+                    {syncRun.status === 'PENDING'
+                      ? 'Preparando sincronización de analíticas...'
+                      : syncRun.status === 'RUNNING'
+                        ? 'Sincronizando analíticas con Meta...'
+                        : syncRun.status === 'SUCCEEDED'
+                          ? 'Sincronización completada'
+                          : syncRun.status === 'FAILED'
+                            ? 'Sincronización fallida'
+                            : 'Sincronización finalizada con advertencias'}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <span
+                    className={`badge ${
+                      syncRun.status === 'SUCCEEDED'
+                        ? 'success'
+                        : syncRun.status === 'PARTIAL'
+                          ? 'warn'
+                          : syncRun.status === 'FAILED'
+                            ? 'danger'
+                            : 'primary'
+                    }`}
+                    style={{ fontSize: '12px', textTransform: 'uppercase' }}
+                  >
+                    {syncRun.status}
+                  </span>
+                  <span style={{ fontSize: '13px', fontWeight: 800, color: 'var(--ink-secondary)' }}>
+                    {syncRun.progress.percent}%
+                  </span>
+                </div>
+              </div>
+
+              {/* Progress Bar */}
+              <div
+                style={{
+                  width: '100%',
+                  height: '8px',
+                  background: '#f1f5f9',
+                  borderRadius: '999px',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${Math.max(4, syncRun.progress.percent)}%`,
+                    height: '100%',
+                    background:
+                      syncRun.status === 'PARTIAL'
+                        ? '#f59e0b'
+                        : syncRun.status === 'FAILED'
+                          ? '#ef4444'
+                          : 'var(--primary)',
+                    transition: 'width 0.3s ease',
+                    borderRadius: '999px',
+                  }}
+                />
+              </div>
+
+              {/* Progress Details */}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                  fontSize: '12.5px',
+                  color: 'var(--muted)',
+                }}
+              >
+                <div>
+                  <span>
+                    {syncRun.progress.processed} de {syncRun.progress.total} páginas procesadas
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: '14px', fontWeight: 600 }}>
+                  <span style={{ color: '#16a34a' }}>Correctas: {syncRun.progress.succeeded}</span>
+                  {syncRun.progress.partial > 0 && (
+                    <span style={{ color: '#d97706' }}>Parciales: {syncRun.progress.partial}</span>
+                  )}
+                  {syncRun.progress.failed > 0 && (
+                    <span style={{ color: '#dc2626' }}>Fallidas: {syncRun.progress.failed}</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
         {/* Notices & Alerts */}
         {error && (

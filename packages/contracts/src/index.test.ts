@@ -43,6 +43,70 @@ describe('contracts', () => {
     expect(analyticsQuerySchema.parse({ days: 90 })).toEqual({ days: 90 });
     expect(() => analyticsQuerySchema.parse({ days: 14 })).toThrow();
   });
+  it('validates combined analytics permissions and availability states', async () => {
+    const {
+      canUseFacebookAnalytics,
+      resolveAnalyticsAvailability,
+      analyticsSyncRequestSchema,
+    } = await import('./index.js');
+
+    expect(
+      canUseFacebookAnalytics({
+        grantedTasks: ['ANALYZE'],
+        grantedScopes: ['read_insights'],
+      }),
+    ).toBe(true);
+
+    expect(
+      canUseFacebookAnalytics({
+        grantedTasks: ['CREATE_CONTENT'],
+        grantedScopes: ['read_insights'],
+      }),
+    ).toBe(false);
+
+    expect(
+      canUseFacebookAnalytics({
+        grantedTasks: ['ANALYZE'],
+        grantedScopes: ['pages_show_list'],
+      }),
+    ).toBe(false);
+
+    expect(
+      resolveAnalyticsAvailability({
+        accessStatus: 'ACTIVE',
+        grantedTasks: ['ANALYZE'],
+        grantedScopes: ['read_insights'],
+      }),
+    ).toBe('AVAILABLE');
+
+    expect(
+      resolveAnalyticsAvailability({
+        accessStatus: 'ACTIVE',
+        grantedTasks: ['ANALYZE'],
+        grantedScopes: ['pages_show_list'],
+      }),
+    ).toBe('MISSING_READ_INSIGHTS');
+
+    expect(
+      resolveAnalyticsAvailability({
+        accessStatus: 'ACTIVE',
+        grantedTasks: ['CREATE_CONTENT'],
+        grantedScopes: ['read_insights'],
+      }),
+    ).toBe('MISSING_ANALYZE_TASK');
+
+    expect(
+      resolveAnalyticsAvailability({
+        accessStatus: 'ACCESS_LOST',
+        grantedTasks: ['ANALYZE'],
+        grantedScopes: ['read_insights'],
+      }),
+    ).toBe('ACCESS_LOST');
+
+    expect(analyticsSyncRequestSchema.parse({})).toEqual({});
+    expect(analyticsSyncRequestSchema.parse({ pageId: 'p123' })).toEqual({ pageId: 'p123' });
+    expect(() => analyticsSyncRequestSchema.parse({ pageId: '' })).toThrow();
+  });
   it('rejects duplicate onboarding selection', () =>
     expect(() => selectPagesSchema.parse({ pageIds: ['p1', 'p1'] })).toThrow());
   it('validates batch destinations and scheduling intent', () => {

@@ -25,6 +25,10 @@ import {
   recoverCommentDelivery,
   recoverMetaCheckDelivery,
 } from './queue-recovery';
+import { TokenVault } from '@fanpage/security';
+import { MetaAnalyticsClient } from './analytics/meta-analytics.client';
+import { AnalyticsCollector } from './analytics/analytics-collector';
+import { AnalyticsRunner } from './analytics/analytics-runner';
 
 async function bootstrap() {
   parseWorkerEnv(process.env);
@@ -584,10 +588,24 @@ async function bootstrap() {
   server.listen(port, () => {
     workerLogger.info(`Worker health server listening on port ${port}`);
   });
+  const analyticsRunnerEnabled = process.env.ANALYTICS_RUNNER_ENABLED !== 'false';
+  let analyticsRunner: AnalyticsRunner | null = null;
+  if (analyticsRunnerEnabled) {
+    const metaAnalytics = new MetaAnalyticsClient();
+    const tokenVault = new TokenVault();
+    const analyticsCollector = new AnalyticsCollector(db, metaAnalytics, tokenVault);
+    analyticsRunner = new AnalyticsRunner(db, analyticsCollector);
+    analyticsRunner.start();
+    workerLogger.info('AnalyticsRunner initialized and active');
+  }
+
   workerLogger.info('Worker processes initialized and ready');
   async function shutdown() {
     workerLogger.info('Shutdown signal received, draining workers and closing connections...');
     server.close();
+    if (analyticsRunner) {
+      analyticsRunner.stop();
+    }
     await outboxRelay.stop();
     await mediaQueue.close();
     await mediaWorker.close();

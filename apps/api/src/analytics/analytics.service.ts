@@ -1,12 +1,19 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
   analyticsQuerySchema,
-  canAnalyzePage,
+  resolveAnalyticsAvailability,
   type AnalyticsDashboardDto,
   type AnalyticsDailyViewDto,
   type AnalyticsPageSummaryDto,
 } from '@fanpage/contracts';
 import { PrismaService } from '../common/prisma.service';
+
+function safeBigIntToNumber(val: bigint | null | undefined): number {
+  if (val === null || val === undefined) return 0;
+  if (val > BigInt(Number.MAX_SAFE_INTEGER)) return Number.MAX_SAFE_INTEGER;
+  if (val < BigInt(Number.MIN_SAFE_INTEGER)) return Number.MIN_SAFE_INTEGER;
+  return Number(val);
+}
 
 @Injectable()
 export class AnalyticsService {
@@ -28,11 +35,19 @@ export class AnalyticsService {
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days + 1, 0, 0, 0, 0),
     );
 
-    // Fetch pages
-    let pages = await this.prisma.facebookPage.findMany({
+    // Fetch pages with their connected FacebookAccount for scopes
+    const pages = await this.prisma.facebookPage.findMany({
       where: {
         workspaceId,
         ...(query.pageId ? { id: query.pageId } : { selectionStatus: 'SELECTED' }),
+      },
+      include: {
+        metaConnection: {
+          select: {
+            grantedScopes: true,
+            status: true,
+          },
+        },
       },
       orderBy: { name: 'asc' },
     });
@@ -121,7 +136,7 @@ export class AnalyticsService {
     }
 
     for (const record of dailyRecords) {
-      const views = record.viewsCount !== null ? Number(record.viewsCount) : 0;
+      const views = safeBigIntToNumber(record.viewsCount);
       viewsByPage.set(record.facebookPageId, (viewsByPage.get(record.facebookPageId) ?? 0) + views);
 
       const dateKey = record.metricDate.toISOString().split('T')[0]!;
@@ -130,13 +145,37 @@ export class AnalyticsService {
       }
     }
 
+    // Track fresh and stale pages for freshness summary
+    let freshPages = 0;
+    let stalePages = 0;
+    const oneDayAgo = now.getTime() - 24 * 60 * 60 * 1000;
+
     // Build page summaries
     const pageSummaries: AnalyticsPageSummaryDto[] = pages.map((page) => {
-      const isAvailable = canAnalyzePage(page.grantedTasks) && page.accessStatus === 'ACTIVE';
-      const followers = isAvailable ? (latestFollowersMap.get(page.id) ?? null) : null;
+      const grantedScopes = page.metaConnection?.grantedScopes ?? ['read_insights'];
+      const availability = resolveAnalyticsAvailability({
+        accessStatus: page.accessStatus,
+        grantedTasks: page.grantedTasks,
+        grantedScopes,
+      });
+      const isAvailable = availability === 'AVAILABLE';
+
+      const followers = latestFollowersMap.get(page.id) ?? null;
       const content = contentByPage.get(page.id) ?? { count: 0, likes: 0, comments: 0 };
       const views = viewsByPage.get(page.id) ?? 0;
-      const lastCollected = latestCollectedAtMap.get(page.id) ?? page.lastSyncedAt ?? null;
+      const lastCollected =
+        page.analyticsLastSyncedAt ??
+        latestCollectedAtMap.get(page.id) ??
+        page.lastSyncedAt ??
+        null;
+
+      if (isAvailable) {
+        if (lastCollected && lastCollected.getTime() >= oneDayAgo) {
+          freshPages++;
+        } else {
+          stalePages++;
+        }
+      }
 
       return {
         id: page.id,
@@ -144,12 +183,16 @@ export class AnalyticsService {
         name: page.name,
         pictureUrl: page.pictureUrl,
         analyticsAvailable: isAvailable,
+        analyticsAvailability: availability,
         followersCurrent: followers,
         publications: content.count,
         likes: content.likes,
         comments: content.comments,
         views,
         lastCollectedAt: lastCollected ? lastCollected.toISOString() : null,
+        analyticsLastSyncedAt: page.analyticsLastSyncedAt
+          ? page.analyticsLastSyncedAt.toISOString()
+          : null,
       };
     });
 
@@ -174,14 +217,15 @@ export class AnalyticsService {
 
     // Freshness check: latest collected across pages
     let maxCollectedAt: Date | null = null;
-    for (const date of latestCollectedAtMap.values()) {
-      if (!maxCollectedAt || date > maxCollectedAt) {
-        maxCollectedAt = date;
+    for (const page of pages) {
+      const pageSync = page.analyticsLastSyncedAt ?? latestCollectedAtMap.get(page.id);
+      if (pageSync && (!maxCollectedAt || pageSync > maxCollectedAt)) {
+        maxCollectedAt = pageSync;
       }
     }
 
     const stale =
-      !maxCollectedAt || now.getTime() - maxCollectedAt.getTime() > 24 * 60 * 60 * 1000;
+      stalePages > 0 || !maxCollectedAt || maxCollectedAt.getTime() < oneDayAgo;
 
     return {
       range: {
@@ -193,6 +237,8 @@ export class AnalyticsService {
       freshness: {
         lastCollectedAt: maxCollectedAt ? maxCollectedAt.toISOString() : null,
         stale,
+        freshPages,
+        stalePages,
       },
       totals: {
         followersCurrent: hasAnyFollowerData ? totalFollowers : 0,
@@ -232,6 +278,8 @@ export class AnalyticsService {
       freshness: {
         lastCollectedAt: null,
         stale: true,
+        freshPages: 0,
+        stalePages: 0,
       },
       totals: {
         followersCurrent: 0,

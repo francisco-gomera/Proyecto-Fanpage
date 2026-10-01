@@ -1,7 +1,11 @@
 import {
+  Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Inject,
+  Param,
   Post,
   Query,
   Req,
@@ -9,14 +13,14 @@ import {
 } from '@nestjs/common';
 import { AuthGuard, type AuthRequest } from '../common/auth.guard';
 import { AnalyticsService } from './analytics.service';
-import { AnalyticsCollector } from './analytics.collector';
+import { AnalyticsSyncService } from './analytics-sync.service';
 
 @UseGuards(AuthGuard)
 @Controller('analytics')
 export class AnalyticsController {
   constructor(
     @Inject(AnalyticsService) private readonly analytics: AnalyticsService,
-    @Inject(AnalyticsCollector) private readonly collector: AnalyticsCollector,
+    @Inject(AnalyticsSyncService) private readonly syncService: AnalyticsSyncService,
   ) {}
 
   @Get()
@@ -32,8 +36,22 @@ export class AnalyticsController {
   }
 
   @Post('sync')
-  async triggerSync(@Req() _req: AuthRequest) {
-    const report = await this.collector.syncAll();
-    return { ok: true, report };
+  @HttpCode(HttpStatus.ACCEPTED)
+  async triggerSync(@Req() req: AuthRequest, @Body() body: unknown) {
+    return this.syncService.requestSync({
+      userId: req.auth.userId,
+      workspaceId: req.auth.workspaceId,
+      input: body,
+    });
+  }
+
+  @Get('sync/latest')
+  async getLatestSync(@Req() req: AuthRequest) {
+    return this.syncService.getLatestSync(req.auth.workspaceId);
+  }
+
+  @Get('sync/:runId')
+  async getSyncRun(@Req() req: AuthRequest, @Param('runId') runId: string) {
+    return this.syncService.getSyncRun(req.auth.workspaceId, runId);
   }
 }

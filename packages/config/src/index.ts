@@ -82,6 +82,8 @@ export const serverEnvSchema = z
     MEDIA_PROCESSING_LEASE_MS: z.coerce.number().int().positive().default(600000),
     MEDIA_LEASE_HEARTBEAT_MS: z.coerce.number().int().positive().default(60000),
     FFMPEG_TIMEOUT_MS: z.coerce.number().int().positive().default(900000),
+    META_READ_TIMEOUT_MS: z.coerce.number().positive().default(20000),
+    META_INSIGHTS_VIEWS_METRIC: z.string().default('page_media_view'),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
     SENTRY_DSN: z.string().optional(),
   })
@@ -221,6 +223,22 @@ export const workerEnvSchema = z
     MEDIA_PROCESSING_LEASE_MS: z.coerce.number().int().positive().default(600000),
     MEDIA_LEASE_HEARTBEAT_MS: z.coerce.number().int().positive().default(60000),
     FFMPEG_TIMEOUT_MS: z.coerce.number().int().positive().default(900000),
+    ANALYTICS_RUNNER_ENABLED: z
+      .string()
+      .optional()
+      .transform((value) => value !== 'false'),
+    ANALYTICS_RUNNER_POLL_MS: z.coerce.number().positive().default(5000),
+    ANALYTICS_RUN_HEARTBEAT_MS: z.coerce.number().positive().default(60000),
+    ANALYTICS_RUN_STALE_MS: z.coerce.number().positive().default(900000),
+    ANALYTICS_AUTO_SYNC_ENABLED: bool,
+    ANALYTICS_AUTO_SYNC_INTERVAL_MS: z.coerce.number().positive().default(21600000),
+    ANALYTICS_SCHEDULER_CHECK_MS: z.coerce.number().positive().default(300000),
+    ANALYTICS_SYNC_CONCURRENCY: z.coerce.number().positive().default(2),
+    ANALYTICS_INCREMENTAL_DAYS: z.coerce.number().positive().default(7),
+    ANALYTICS_DB_BATCH_SIZE: z.coerce.number().positive().default(500),
+    ANALYTICS_PAGE_TIMEOUT_MS: z.coerce.number().positive().default(120000),
+    META_READ_TIMEOUT_MS: z.coerce.number().positive().default(20000),
+    META_INSIGHTS_VIEWS_METRIC: z.string().default('page_media_view'),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
     SENTRY_DSN: z.string().optional(),
   })

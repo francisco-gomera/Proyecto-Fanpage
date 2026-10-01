@@ -136,8 +136,15 @@ export class MetaGraphClient {
           url.searchParams.set('access_token', token);
           url.searchParams.set('appsecret_proof', this.proof(token));
         }
+        const timeoutMs = Number(process.env.META_READ_TIMEOUT_MS || 20000);
+        const timeoutSignal = AbortSignal.timeout(timeoutMs);
+        const signal = requestInit.signal
+          ? AbortSignal.any([requestInit.signal, timeoutSignal])
+          : timeoutSignal;
+
         const response = await fetch(url, {
           ...requestInit,
+          signal,
           headers: {
             accept: 'application/json',
             'accept-encoding': 'identity',

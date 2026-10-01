@@ -148,6 +148,91 @@ export const canAnalyzePage = (tasks: readonly string[]) =>
 export const analyticsPeriods = [7, 28, 90] as const;
 export type AnalyticsPeriod = (typeof analyticsPeriods)[number];
 
+export const analyticsSyncStatuses = [
+  'PENDING',
+  'RUNNING',
+  'SUCCEEDED',
+  'PARTIAL',
+  'FAILED',
+] as const;
+export type AnalyticsSyncStatus = (typeof analyticsSyncStatuses)[number];
+
+export const analyticsSyncTriggers = [
+  'MANUAL',
+  'SCHEDULED',
+  'INITIAL_BACKFILL',
+] as const;
+export type AnalyticsSyncTrigger = (typeof analyticsSyncTriggers)[number];
+
+export const analyticsSyncRequestSchema = z.object({
+  pageId: z.string().min(1).optional(),
+});
+export type AnalyticsSyncRequestInput = z.infer<typeof analyticsSyncRequestSchema>;
+
+export const analyticsAvailabilityStates = [
+  'AVAILABLE',
+  'MISSING_READ_INSIGHTS',
+  'MISSING_ANALYZE_TASK',
+  'ACCESS_LOST',
+  'TOKEN_ERROR',
+  'NO_DATA',
+] as const;
+export type AnalyticsAvailabilityState = (typeof analyticsAvailabilityStates)[number];
+
+export function canUseFacebookAnalytics(params: {
+  grantedTasks: readonly string[];
+  grantedScopes: readonly string[];
+}): boolean {
+  const hasTask =
+    params.grantedTasks.includes('ANALYZE') ||
+    params.grantedTasks.includes('MANAGE') ||
+    params.grantedTasks.includes('ADMINISTER');
+  const hasScope = params.grantedScopes.includes('read_insights');
+  return hasTask && hasScope;
+}
+
+export function resolveAnalyticsAvailability(params: {
+  accessStatus: string;
+  grantedTasks: readonly string[];
+  grantedScopes: readonly string[];
+}): AnalyticsAvailabilityState {
+  if (params.accessStatus === 'ACCESS_LOST') return 'ACCESS_LOST';
+  if (params.accessStatus === 'TOKEN_ERROR') return 'TOKEN_ERROR';
+  const hasScope = params.grantedScopes.includes('read_insights');
+  if (!hasScope) return 'MISSING_READ_INSIGHTS';
+  const hasTask =
+    params.grantedTasks.includes('ANALYZE') ||
+    params.grantedTasks.includes('MANAGE') ||
+    params.grantedTasks.includes('ADMINISTER');
+  if (!hasTask) return 'MISSING_ANALYZE_TASK';
+  return 'AVAILABLE';
+}
+
+export type AnalyticsSyncStatusDto = {
+  id: string;
+  status: AnalyticsSyncStatus;
+  trigger: AnalyticsSyncTrigger;
+  requestedPageId: string | null;
+  progress: {
+    total: number;
+    processed: number;
+    succeeded: number;
+    partial: number;
+    failed: number;
+    percent: number;
+  };
+  counts: {
+    followersSucceeded: number;
+    postsSucceeded: number;
+    viewsSucceeded: number;
+  };
+  errorSummary?: any;
+  requestedAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  heartbeatAt: string | null;
+};
+
 export const analyticsQuerySchema = z.object({
   days: z.coerce
     .number()
@@ -168,12 +253,14 @@ export type AnalyticsPageSummaryDto = {
   name: string;
   pictureUrl: string | null;
   analyticsAvailable: boolean;
+  analyticsAvailability?: AnalyticsAvailabilityState;
   followersCurrent: number | null;
   publications: number;
   likes: number;
   comments: number;
   views: number;
   lastCollectedAt: string | null;
+  analyticsLastSyncedAt?: string | null;
 };
 
 export type AnalyticsDashboardDto = {
@@ -186,6 +273,8 @@ export type AnalyticsDashboardDto = {
   freshness: {
     lastCollectedAt: string | null;
     stale: boolean;
+    freshPages?: number;
+    stalePages?: number;
   };
   totals: {
     followersCurrent: number;
