@@ -18,11 +18,12 @@ import { PrismaService } from '../common/prisma.service';
 export class AnalyticsSyncService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
-  async requestSync(params: {
-    userId: string;
-    workspaceId: string;
-    input?: unknown;
-  }): Promise<{ accepted: boolean; runId: string; status: AnalyticsSyncStatus; pagesTotal: number }> {
+  async requestSync(params: { userId: string; workspaceId: string; input?: unknown }): Promise<{
+    accepted: boolean;
+    runId: string;
+    status: AnalyticsSyncStatus;
+    pagesTotal: number;
+  }> {
     const parseResult = analyticsSyncRequestSchema.safeParse(params.input ?? {});
     if (!parseResult.success) {
       throw new BadRequestException({

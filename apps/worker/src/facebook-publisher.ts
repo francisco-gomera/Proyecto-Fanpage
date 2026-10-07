@@ -277,7 +277,13 @@ export class MetaFacebookPublisher implements FacebookPublisher {
     return { objectId: r.id, postId: r.post_id, processingRequired: false };
   }
 
-  async publishVideo(i: { pageId: string; token: string; mediaUrl: string; message: string; thumbUrl?: string }) {
+  async publishVideo(i: {
+    pageId: string;
+    token: string;
+    mediaUrl: string;
+    message: string;
+    thumbUrl?: string;
+  }) {
     const body: Record<string, string> = {
       file_url: i.mediaUrl,
       description: i.message,

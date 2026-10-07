@@ -1,9 +1,5 @@
 import { StructuredLogger } from '@fanpage/logger';
-import {
-  PrismaClient,
-  bulkUpsertDailyViews,
-  bulkUpsertContentMetrics,
-} from '@fanpage/database';
+import { PrismaClient, bulkUpsertDailyViews, bulkUpsertContentMetrics } from '@fanpage/database';
 import { TokenVault } from '@fanpage/security';
 import { MetaAnalyticsClient } from './meta-analytics.client';
 import type { PageAnalyticsSyncResult, StageOutcome } from './analytics-types';

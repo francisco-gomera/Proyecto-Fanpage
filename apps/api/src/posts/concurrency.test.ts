@@ -124,9 +124,7 @@ describe('Compare-and-swap and race condition prevention (P0.7)', () => {
     db.scheduledPost.updateMany.mockResolvedValue({ count: 0 });
 
     const futureDate = new Date(Date.now() + 86400000).toISOString();
-    await expect(service.schedule('u1', 'w1', 'p1', futureDate)).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(service.schedule('u1', 'w1', 'p1', futureDate)).rejects.toThrow(ConflictException);
     expect(scheduling.enqueue).not.toHaveBeenCalled();
   });
 

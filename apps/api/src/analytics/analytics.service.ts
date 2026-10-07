@@ -111,10 +111,7 @@ export class AnalyticsService {
     });
 
     // Aggregate content metrics by page
-    const contentByPage = new Map<
-      string,
-      { count: number; likes: number; comments: number }
-    >();
+    const contentByPage = new Map<string, { count: number; likes: number; comments: number }>();
     for (const item of contentMetrics) {
       const current = contentByPage.get(item.facebookPageId) ?? { count: 0, likes: 0, comments: 0 };
       current.count += 1;
@@ -224,8 +221,7 @@ export class AnalyticsService {
       }
     }
 
-    const stale =
-      stalePages > 0 || !maxCollectedAt || maxCollectedAt.getTime() < oneDayAgo;
+    const stale = stalePages > 0 || !maxCollectedAt || maxCollectedAt.getTime() < oneDayAgo;
 
     return {
       range: {

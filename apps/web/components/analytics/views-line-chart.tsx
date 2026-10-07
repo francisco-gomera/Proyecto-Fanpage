@@ -47,7 +47,12 @@ export function ViewsLineChart({ data }: ViewsLineChartProps) {
     const yTicks = [0, Math.round(maxY * 0.5), maxY].map((val) => ({
       val,
       y: padding.top + chartHeight - (val / maxY) * chartHeight,
-      label: val >= 1000000 ? `${(val / 1000000).toFixed(1)}M` : val >= 1000 ? `${(val / 1000).toFixed(0)}k` : `${val}`,
+      label:
+        val >= 1000000
+          ? `${(val / 1000000).toFixed(1)}M`
+          : val >= 1000
+            ? `${(val / 1000).toFixed(0)}k`
+            : `${val}`,
     }));
 
     // Choose 5 to 7 x ticks
@@ -60,7 +65,10 @@ export function ViewsLineChart({ data }: ViewsLineChartProps) {
   const activePoint = hoveredIndex !== null && points[hoveredIndex] ? points[hoveredIndex] : null;
 
   return (
-    <div className="analytics-chart-container" style={{ position: 'relative', width: '100%', height: '280px' }}>
+    <div
+      className="analytics-chart-container"
+      style={{ position: 'relative', width: '100%', height: '280px' }}
+    >
       <svg
         viewBox="0 0 800 240"
         preserveAspectRatio="none"
@@ -195,7 +203,8 @@ export function ViewsLineChart({ data }: ViewsLineChartProps) {
             {activePoint.date}
           </div>
           <div style={{ fontWeight: 700, fontSize: '14px', color: '#818cf8' }}>
-            {activePoint.views.toLocaleString()} <span style={{ fontSize: '11px', fontWeight: 500, color: '#e2e8f0' }}>views</span>
+            {activePoint.views.toLocaleString()}{' '}
+            <span style={{ fontSize: '11px', fontWeight: 500, color: '#e2e8f0' }}>views</span>
           </div>
         </div>
       )}

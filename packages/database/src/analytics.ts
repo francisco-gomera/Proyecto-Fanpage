@@ -36,9 +36,7 @@ export async function bulkUpsertDailyViews(
       const id = randomUUID();
       const collectedAt = item.collectedAt ?? now;
       const viewsBigInt =
-        item.viewsCount !== undefined && item.viewsCount !== null
-          ? BigInt(item.viewsCount)
-          : null;
+        item.viewsCount !== undefined && item.viewsCount !== null ? BigInt(item.viewsCount) : null;
       const followersInt =
         item.followersCount !== undefined && item.followersCount !== null
           ? Number(item.followersCount)

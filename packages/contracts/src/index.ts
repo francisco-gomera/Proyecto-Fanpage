@@ -158,11 +158,7 @@ export const analyticsSyncStatuses = [
 ] as const;
 export type AnalyticsSyncStatus = (typeof analyticsSyncStatuses)[number];
 
-export const analyticsSyncTriggers = [
-  'MANUAL',
-  'SCHEDULED',
-  'INITIAL_BACKFILL',
-] as const;
+export const analyticsSyncTriggers = ['MANUAL', 'SCHEDULED', 'INITIAL_BACKFILL'] as const;
 export type AnalyticsSyncTrigger = (typeof analyticsSyncTriggers)[number];
 
 export const analyticsSyncRequestSchema = z.object({

@@ -80,9 +80,7 @@ export default function Composer() {
         const now = new Date();
         const parts = (timeParam || '').split(':');
         const hh = parts[0] ? parts[0].padStart(2, '0') : String(now.getHours()).padStart(2, '0');
-        const mm = parts[1]
-          ? parts[1].padStart(2, '0')
-          : String(now.getMinutes()).padStart(2, '0');
+        const mm = parts[1] ? parts[1].padStart(2, '0') : String(now.getMinutes()).padStart(2, '0');
         finalDateTime = `${dateParam}T${hh}:${mm}`;
       } else if (timeParam && !dateParam.includes(':')) {
         finalDateTime = `${dateParam.split('T')[0]}T${timeParam}`;
@@ -172,15 +170,94 @@ export default function Composer() {
     setVideoDuration(0);
   }
 
-  // ── Cover: upload an image file ───────────────────────────────────────────
-  function chooseCoverFile(nextCover: File | null) {
-    if (coverPreview && coverFile) URL.revokeObjectURL(coverPreview);
-    setCoverFile(nextCover);
-    setCapturedFrame('');
-    setCoverPreview(nextCover ? URL.createObjectURL(nextCover) : '');
+  // Helper to crop and render any image or video source into 9:16 vertical canvas
+  function renderTo916Canvas(
+    source: CanvasImageSource,
+    sourceWidth: number,
+    sourceHeight: number,
+  ): HTMLCanvasElement {
+    const canvas = canvasRef.current || document.createElement('canvas');
+    const targetRatio = 9 / 16;
+    const srcW = Math.max(1, sourceWidth);
+    const srcH = Math.max(1, sourceHeight);
+    const srcRatio = srcW / srcH;
+
+    let sX = 0;
+    let sY = 0;
+    let sW = srcW;
+    let sH = srcH;
+
+    if (srcRatio > targetRatio) {
+      // Source is wider than 9:16 (e.g. 16:9, 4:3) -> crop sides to keep center
+      sW = Math.round(srcH * targetRatio);
+      sX = Math.round((srcW - sW) / 2);
+    } else if (srcRatio < targetRatio) {
+      // Source is taller than 9:16 -> crop top/bottom to keep center
+      sH = Math.round(srcW / targetRatio);
+      sY = Math.round((srcH - sH) / 2);
+    }
+
+    // High quality vertical resolution (720x1280 or up to 1080x1920)
+    const outW = Math.min(Math.max(sW, 720), 1080);
+    const outH = Math.round(outW * (16 / 9));
+
+    canvas.width = outW;
+    canvas.height = outH;
+
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(source, sX, sY, sW, sH, 0, 0, outW, outH);
+    }
+    return canvas;
   }
 
-  // ── Cover: capture frame from video ──────────────────────────────────────
+  // ── Cover: upload an image file (auto-formatted to 9:16) ──────────────────
+  async function chooseCoverFile(nextCover: File | null) {
+    if (coverPreview && coverFile) URL.revokeObjectURL(coverPreview);
+    if (!nextCover) {
+      setCoverFile(null);
+      setCoverPreview('');
+      setCapturedFrame('');
+      return;
+    }
+
+    try {
+      const img = new Image();
+      const objectUrl = URL.createObjectURL(nextCover);
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('No se pudo cargar la imagen'));
+        img.src = objectUrl;
+      });
+      URL.revokeObjectURL(objectUrl);
+
+      const canvas = renderTo916Canvas(img, img.naturalWidth, img.naturalHeight);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', 0.92),
+      );
+
+      if (blob) {
+        const file916 = new File([blob], nextCover.name.replace(/\.[^/.]+$/, '') + '-9x16.jpg', {
+          type: 'image/jpeg',
+        });
+        setCoverFile(file916);
+        setCapturedFrame('');
+        setCoverPreview(URL.createObjectURL(file916));
+      } else {
+        setCoverFile(nextCover);
+        setCapturedFrame('');
+        setCoverPreview(URL.createObjectURL(nextCover));
+      }
+    } catch {
+      setCoverFile(nextCover);
+      setCapturedFrame('');
+      setCoverPreview(URL.createObjectURL(nextCover));
+    }
+  }
+
+  // ── Cover: capture frame from video in 9:16 ──────────────────────────────
   const onVideoLoaded = useCallback(() => {
     const vid = hiddenVideoRef.current;
     if (vid && vid.duration && isFinite(vid.duration)) {
@@ -197,16 +274,14 @@ export default function Composer() {
 
   function captureCurrentFrame() {
     const vid = hiddenVideoRef.current;
-    const canvas = canvasRef.current;
-    if (!vid || !canvas) return;
-    canvas.width = vid.videoWidth || 1280;
-    canvas.height = vid.videoHeight || 720;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+    if (!vid) return;
+    const w = vid.videoWidth || 720;
+    const h = vid.videoHeight || 1280;
+    const canvas = renderTo916Canvas(vid, w, h);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
     setCapturedFrame(dataUrl);
     setCoverFile(null);
+    if (coverPreview && coverFile) URL.revokeObjectURL(coverPreview);
     setCoverPreview('');
   }
 
@@ -623,7 +698,7 @@ export default function Composer() {
                     gap: 6,
                   }}
                 >
-                  🖼️ Imagen de portada del video
+                  🖼️ Portada del video (9:16 vertical)
                 </span>
                 {coverMode !== 'none' && (
                   <button
@@ -643,6 +718,10 @@ export default function Composer() {
                   </button>
                 )}
               </div>
+
+              <p style={{ fontSize: 11, color: '#64748b', margin: '0 0 10px', lineHeight: 1.4 }}>
+                Formato vertical 9:16 estándar para Reels y videos verticales en Facebook.
+              </p>
 
               {coverMode === 'none' && (
                 <div
@@ -683,7 +762,7 @@ export default function Composer() {
                     }}
                   >
                     <span style={{ fontSize: 22 }}>📤</span>
-                    Subir imagen
+                    Subir imagen (9:16)
                   </button>
                   <button
                     id="cover-frame-btn"
@@ -716,7 +795,7 @@ export default function Composer() {
                     }}
                   >
                     <span style={{ fontSize: 22 }}>🎞️</span>
-                    Capturar fotograma
+                    Capturar frame (9:16)
                   </button>
                 </div>
               )}
@@ -749,18 +828,66 @@ export default function Composer() {
                     />
                   </label>
                   {coverPreview && (
-                    <img
-                      src={coverPreview}
-                      alt="Portada seleccionada"
+                    <div
                       style={{
-                        marginTop: 10,
-                        width: '100%',
-                        borderRadius: 8,
-                        objectFit: 'cover',
-                        maxHeight: 180,
-                        border: '2px solid #6366f1',
+                        marginTop: 12,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
                       }}
-                    />
+                    >
+                      <div
+                        style={{
+                          position: 'relative',
+                          width: 140,
+                          aspectRatio: '9 / 16',
+                          borderRadius: 12,
+                          overflow: 'hidden',
+                          border: '2px solid #6366f1',
+                          boxShadow: '0 4px 14px rgba(99, 102, 241, 0.2)',
+                          background: '#090d16',
+                        }}
+                      >
+                        <img
+                          src={coverPreview}
+                          alt="Portada seleccionada"
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'cover',
+                            display: 'block',
+                          }}
+                        />
+                        <span
+                          style={{
+                            position: 'absolute',
+                            bottom: 6,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            background: 'rgba(0, 0, 0, 0.78)',
+                            color: '#fff',
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: '2px 7px',
+                            borderRadius: 4,
+                            whiteSpace: 'nowrap',
+                            backdropFilter: 'blur(4px)',
+                          }}
+                        >
+                          9:16 Vertical
+                        </span>
+                      </div>
+                      <p
+                        style={{
+                          fontSize: 11,
+                          color: '#4f46e5',
+                          marginTop: 6,
+                          fontWeight: 600,
+                        }}
+                      >
+                        ✅ Portada 9:16 lista
+                      </p>
+                    </div>
                   )}
                 </div>
               )}
@@ -770,7 +897,7 @@ export default function Composer() {
                 <div>
                   <p style={{ fontSize: 12, color: '#64748b', margin: '0 0 8px' }}>
                     Arrastra el control para seleccionar el fotograma y luego haz clic en{' '}
-                    <strong>Capturar</strong>.
+                    <strong>Capturar</strong>. Se ajustará a proporción 9:16.
                   </p>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <input
@@ -783,7 +910,9 @@ export default function Composer() {
                       onChange={(e) => setFrameTime(Number(e.target.value))}
                       style={{ flex: 1 }}
                     />
-                    <span style={{ fontSize: 11, color: '#64748b', minWidth: 42, textAlign: 'right' }}>
+                    <span
+                      style={{ fontSize: 11, color: '#64748b', minWidth: 42, textAlign: 'right' }}
+                    >
                       {frameTime.toFixed(1)}s
                     </span>
                   </div>
@@ -811,31 +940,68 @@ export default function Composer() {
                       ((e.currentTarget as HTMLButtonElement).style.background = '#6366f1')
                     }
                   >
-                    📸 Capturar fotograma
+                    📸 Capturar fotograma (9:16)
                   </button>
                   {capturedFrame && (
-                    <div style={{ marginTop: 10 }}>
-                      <img
-                        src={capturedFrame}
-                        alt="Fotograma capturado"
+                    <div
+                      style={{
+                        marginTop: 12,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <div
                         style={{
-                          width: '100%',
-                          borderRadius: 8,
-                          objectFit: 'cover',
-                          maxHeight: 180,
+                          position: 'relative',
+                          width: 140,
+                          aspectRatio: '9 / 16',
+                          borderRadius: 12,
+                          overflow: 'hidden',
                           border: '2px solid #6366f1',
+                          boxShadow: '0 4px 14px rgba(99, 102, 241, 0.2)',
+                          background: '#090d16',
                         }}
-                      />
+                      >
+                        <img
+                          src={capturedFrame}
+                          alt="Fotograma capturado"
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'cover',
+                            display: 'block',
+                          }}
+                        />
+                        <span
+                          style={{
+                            position: 'absolute',
+                            bottom: 6,
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            background: 'rgba(0, 0, 0, 0.78)',
+                            color: '#fff',
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: '2px 7px',
+                            borderRadius: 4,
+                            whiteSpace: 'nowrap',
+                            backdropFilter: 'blur(4px)',
+                          }}
+                        >
+                          9:16 Vertical
+                        </span>
+                      </div>
                       <p
                         style={{
                           fontSize: 11,
-                          color: '#6366f1',
-                          marginTop: 4,
+                          color: '#4f46e5',
+                          marginTop: 6,
                           fontWeight: 600,
                           textAlign: 'center',
                         }}
                       >
-                        ✅ Fotograma listo como portada
+                        ✅ Fotograma listo en 9:16 como portada
                       </p>
                     </div>
                   )}
@@ -983,7 +1149,9 @@ export default function Composer() {
                     {file ? (file.size / (1024 * 1024)).toFixed(1) : 0} MB
                   </span>
                   <span>
-                    {progress === 100 ? 'Configurando agenda...' : 'Por favor no cierres la ventana'}
+                    {progress === 100
+                      ? 'Configurando agenda...'
+                      : 'Por favor no cierres la ventana'}
                   </span>
                 </div>
               </div>

@@ -156,7 +156,9 @@ function AnalyticsContent() {
           } else if (run.status === 'PARTIAL') {
             stopPolling();
             setSyncing(false);
-            setNotice('Sincronización completada parcialmente. Algunas páginas requirieron reautorización.');
+            setNotice(
+              'Sincronización completada parcialmente. Algunas páginas requirieron reautorización.',
+            );
             void loadData(days, selectedPageId);
           } else if (run.status === 'FAILED') {
             stopPolling();
@@ -236,22 +238,44 @@ function AnalyticsContent() {
   };
 
   const selectedPages = pages.filter((p) => p.selectionStatus === 'SELECTED');
-  const needsReauthorization = pages.some(
-    (p) => p.selectionStatus === 'SELECTED' && !p.canAnalyze,
-  );
+  const needsReauthorization = pages.some((p) => p.selectionStatus === 'SELECTED' && !p.canAnalyze);
 
   return (
     <AppShell>
-      <main className="content" style={{ maxWidth: '1200px', margin: '0 auto', paddingBottom: '60px' }}>
+      <main
+        className="content"
+        style={{ maxWidth: '1200px', margin: '0 auto', paddingBottom: '60px' }}
+      >
         {/* Header Section */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px', marginBottom: '28px' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            flexWrap: 'wrap',
+            gap: '16px',
+            marginBottom: '28px',
+          }}
+        >
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-              <span className="badge" style={{ background: 'rgba(99, 102, 241, 0.1)', color: '#4f46e5', borderColor: '#c7d2fe' }}>
+            <div
+              style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}
+            >
+              <span
+                className="badge"
+                style={{
+                  background: 'rgba(99, 102, 241, 0.1)',
+                  color: '#4f46e5',
+                  borderColor: '#c7d2fe',
+                }}
+              >
                 <BarChart3 size={14} /> Facebook Insights MVP
               </span>
               {dashboard?.freshness.stale && (
-                <span className="badge warn" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <span
+                  className="badge warn"
+                  style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
+                >
                   <AlertTriangle size={13} /> Datos desactualizados (&gt;24h)
                 </span>
               )}
@@ -266,9 +290,18 @@ function AnalyticsContent() {
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             {dashboard?.freshness.lastCollectedAt && (
-              <span style={{ fontSize: '12.5px', color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: '5px' }}>
+              <span
+                style={{
+                  fontSize: '12.5px',
+                  color: 'var(--muted)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                }}
+              >
                 <Clock size={14} />
-                Último sync: {new Date(dashboard.freshness.lastCollectedAt).toLocaleDateString('es-ES', {
+                Último sync:{' '}
+                {new Date(dashboard.freshness.lastCollectedAt).toLocaleDateString('es-ES', {
                   day: '2-digit',
                   month: 'short',
                   hour: '2-digit',
@@ -280,7 +313,13 @@ function AnalyticsContent() {
               onClick={handleManualSync}
               disabled={syncing || loading}
               className="btn secondary"
-              style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '13px', padding: '9px 14px' }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '7px',
+                fontSize: '13px',
+                padding: '9px 14px',
+              }}
             >
               <RefreshCw
                 size={15}
@@ -335,7 +374,10 @@ function AnalyticsContent() {
                   ) : syncRun.status === 'SUCCEEDED' ? (
                     <CheckCircle2 size={18} color="#16a34a" />
                   ) : (
-                    <AlertTriangle size={18} color={syncRun.status === 'FAILED' ? '#ef4444' : '#d97706'} />
+                    <AlertTriangle
+                      size={18}
+                      color={syncRun.status === 'FAILED' ? '#ef4444' : '#d97706'}
+                    />
                   )}
                   <span style={{ fontWeight: 800, fontSize: '15px', color: 'var(--ink)' }}>
                     {syncRun.status === 'PENDING'
@@ -365,7 +407,9 @@ function AnalyticsContent() {
                   >
                     {syncRun.status}
                   </span>
-                  <span style={{ fontSize: '13px', fontWeight: 800, color: 'var(--ink-secondary)' }}>
+                  <span
+                    style={{ fontSize: '13px', fontWeight: 800, color: 'var(--ink-secondary)' }}
+                  >
                     {syncRun.progress.percent}%
                   </span>
                 </div>
@@ -429,21 +473,59 @@ function AnalyticsContent() {
 
         {/* Notices & Alerts */}
         {error && (
-          <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '14px 16px', borderRadius: '12px', marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div
+            style={{
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              color: '#b91c1c',
+              padding: '14px 16px',
+              borderRadius: '12px',
+              marginBottom: '20px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+            }}
+          >
             <AlertTriangle size={18} />
             <span style={{ fontSize: '14px', fontWeight: 600 }}>{error}</span>
           </div>
         )}
 
         {notice && (
-          <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', padding: '14px 16px', borderRadius: '12px', marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div
+            style={{
+              background: '#ecfdf5',
+              border: '1px solid #a7f3d0',
+              color: '#065f46',
+              padding: '14px 16px',
+              borderRadius: '12px',
+              marginBottom: '20px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+            }}
+          >
             <Sparkles size={18} />
             <span style={{ fontSize: '14px', fontWeight: 600 }}>{notice}</span>
           </div>
         )}
 
         {needsReauthorization && (
-          <div style={{ background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', padding: '16px 20px', borderRadius: '14px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+          <div
+            style={{
+              background: '#fffbeb',
+              border: '1px solid #fde68a',
+              color: '#92400e',
+              padding: '16px 20px',
+              borderRadius: '14px',
+              marginBottom: '24px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '12px',
+            }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <ShieldAlert size={22} color="#b45309" />
               <div>
@@ -451,27 +533,71 @@ function AnalyticsContent() {
                   Permiso de analíticas pendiente (read_insights)
                 </div>
                 <div style={{ fontSize: '13px', color: '#78350f', marginTop: '2px' }}>
-                  Algunas páginas requieren reautorización de Meta para extraer seguidores e insights.
+                  Algunas páginas requieren reautorización de Meta para extraer seguidores e
+                  insights.
                 </div>
               </div>
             </div>
-            <Link href="/settings/facebook" className="btn" style={{ padding: '8px 16px', fontSize: '13px', background: '#b45309', color: '#ffffff' }}>
-              Reautorizar Facebook <ArrowRight size={14} style={{ marginLeft: '4px', verticalAlign: 'middle' }} />
+            <Link
+              href="/settings/facebook"
+              className="btn"
+              style={{
+                padding: '8px 16px',
+                fontSize: '13px',
+                background: '#b45309',
+                color: '#ffffff',
+              }}
+            >
+              Reautorizar Facebook{' '}
+              <ArrowRight size={14} style={{ marginLeft: '4px', verticalAlign: 'middle' }} />
             </Link>
           </div>
         )}
 
         {/* Filter Controls Bar */}
-        <div style={{ background: '#ffffff', border: '1px solid var(--line)', borderRadius: '14px', padding: '14px 18px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', boxShadow: 'var(--shadow-sm)' }}>
+        <div
+          style={{
+            background: '#ffffff',
+            border: '1px solid var(--line)',
+            borderRadius: '14px',
+            padding: '14px 18px',
+            marginBottom: '24px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '16px',
+            boxShadow: 'var(--shadow-sm)',
+          }}
+        >
           {/* Page Dropdown */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <label style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--ink-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <label
+              style={{
+                fontSize: '13.5px',
+                fontWeight: 700,
+                color: 'var(--ink-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+              }}
+            >
               <Layers size={16} color="var(--primary)" /> Página:
             </label>
             <select
               value={selectedPageId}
               onChange={(e) => updateFilters(days, e.target.value)}
-              style={{ border: '1px solid var(--line)', borderRadius: '8px', padding: '8px 12px', fontSize: '13.5px', fontWeight: 600, color: 'var(--ink)', background: 'var(--paper)', cursor: 'pointer', outline: 'none' }}
+              style={{
+                border: '1px solid var(--line)',
+                borderRadius: '8px',
+                padding: '8px 12px',
+                fontSize: '13.5px',
+                fontWeight: 600,
+                color: 'var(--ink)',
+                background: 'var(--paper)',
+                cursor: 'pointer',
+                outline: 'none',
+              }}
             >
               <option value="">Todas las Pages seleccionadas ({selectedPages.length})</option>
               {selectedPages.map((p) => (
@@ -484,7 +610,14 @@ function AnalyticsContent() {
 
           {/* Timeframe Buttons */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--muted)', marginRight: '4px' }}>
+            <span
+              style={{
+                fontSize: '13px',
+                fontWeight: 700,
+                color: 'var(--muted)',
+                marginRight: '4px',
+              }}
+            >
               Período:
             </span>
             {[7, 28, 90].map((period) => (
@@ -515,24 +648,79 @@ function AnalyticsContent() {
         {loading ? (
           /* Skeletons */
           <div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '24px' }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                gap: '16px',
+                marginBottom: '24px',
+              }}
+            >
               {[1, 2, 3, 4].map((i) => (
-                <div key={i} style={{ background: '#ffffff', borderRadius: '16px', padding: '24px', border: '1px solid var(--line)', height: '120px', animation: 'pulse 1.5s infinite ease-in-out' }} />
+                <div
+                  key={i}
+                  style={{
+                    background: '#ffffff',
+                    borderRadius: '16px',
+                    padding: '24px',
+                    border: '1px solid var(--line)',
+                    height: '120px',
+                    animation: 'pulse 1.5s infinite ease-in-out',
+                  }}
+                />
               ))}
             </div>
-            <div style={{ background: '#ffffff', borderRadius: '16px', padding: '28px', border: '1px solid var(--line)', height: '340px', marginBottom: '24px' }} />
+            <div
+              style={{
+                background: '#ffffff',
+                borderRadius: '16px',
+                padding: '28px',
+                border: '1px solid var(--line)',
+                height: '340px',
+                marginBottom: '24px',
+              }}
+            />
           </div>
         ) : !dashboard || dashboard.pages.length === 0 ? (
           /* Empty State */
-          <div style={{ background: '#ffffff', borderRadius: '18px', border: '1px solid var(--line)', padding: '56px 24px', textAlign: 'center', boxShadow: 'var(--shadow-card)' }}>
-            <div style={{ width: '64px', height: '64px', borderRadius: '20px', background: 'var(--primary-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px auto', color: 'var(--primary)' }}>
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: '18px',
+              border: '1px solid var(--line)',
+              padding: '56px 24px',
+              textAlign: 'center',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            <div
+              style={{
+                width: '64px',
+                height: '64px',
+                borderRadius: '20px',
+                background: 'var(--primary-light)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 16px auto',
+                color: 'var(--primary)',
+              }}
+            >
               <BarChart3 size={32} />
             </div>
             <h2 style={{ fontSize: '20px', fontWeight: 800, margin: '0 0 8px 0' }}>
               Aún no hay datos de analíticas
             </h2>
-            <p style={{ color: 'var(--muted)', fontSize: '14.5px', maxWidth: '440px', margin: '0 auto 24px auto' }}>
-              Asegúrate de tener Pages seleccionadas en tu cuenta y ejecuta una sincronización para recopilar followers, posts y views diarias.
+            <p
+              style={{
+                color: 'var(--muted)',
+                fontSize: '14.5px',
+                maxWidth: '440px',
+                margin: '0 auto 24px auto',
+              }}
+            >
+              Asegúrate de tener Pages seleccionadas en tu cuenta y ejecuta una sincronización para
+              recopilar followers, posts y views diarias.
             </p>
             <div style={{ display: 'flex', justifyContent: 'center', gap: '12px' }}>
               <Link href="/pages" className="btn">
@@ -547,19 +735,70 @@ function AnalyticsContent() {
           /* Real Analytics Data */
           <div>
             {/* 4 Metric Cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '24px' }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                gap: '16px',
+                marginBottom: '24px',
+              }}
+            >
               {/* Card 1: Seguidores */}
-              <div style={{ background: '#ffffff', borderRadius: '16px', padding: '22px 24px', border: '1px solid var(--line)', boxShadow: 'var(--shadow-card)', position: 'relative', overflow: 'hidden' }}>
-                <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '3px', background: 'linear-gradient(90deg, #6366f1, #8b5cf6)' }} />
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div
+                style={{
+                  background: '#ffffff',
+                  borderRadius: '16px',
+                  padding: '22px 24px',
+                  border: '1px solid var(--line)',
+                  boxShadow: 'var(--shadow-card)',
+                  position: 'relative',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: '3px',
+                    background: 'linear-gradient(90deg, #6366f1, #8b5cf6)',
+                  }}
+                />
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '12px',
+                  }}
+                >
                   <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--muted)' }}>
                     Seguidores actuales
                   </span>
-                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: '#eef2ff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#4f46e5' }}>
+                  <div
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '10px',
+                      background: '#eef2ff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#4f46e5',
+                    }}
+                  >
                     <Users size={19} />
                   </div>
                 </div>
-                <div style={{ fontSize: '28px', fontWeight: 850, color: 'var(--ink)', letterSpacing: '-0.5px' }}>
+                <div
+                  style={{
+                    fontSize: '28px',
+                    fontWeight: 850,
+                    color: 'var(--ink)',
+                    letterSpacing: '-0.5px',
+                  }}
+                >
                   {dashboard.totals.followersCurrent.toLocaleString()}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '4px' }}>
@@ -568,17 +807,61 @@ function AnalyticsContent() {
               </div>
 
               {/* Card 2: Publicaciones */}
-              <div style={{ background: '#ffffff', borderRadius: '16px', padding: '22px 24px', border: '1px solid var(--line)', boxShadow: 'var(--shadow-card)', position: 'relative', overflow: 'hidden' }}>
-                <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '3px', background: 'linear-gradient(90deg, #3b82f6, #06b6d4)' }} />
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div
+                style={{
+                  background: '#ffffff',
+                  borderRadius: '16px',
+                  padding: '22px 24px',
+                  border: '1px solid var(--line)',
+                  boxShadow: 'var(--shadow-card)',
+                  position: 'relative',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: '3px',
+                    background: 'linear-gradient(90deg, #3b82f6, #06b6d4)',
+                  }}
+                />
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '12px',
+                  }}
+                >
                   <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--muted)' }}>
                     Publicaciones ({days}d)
                   </span>
-                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#2563eb' }}>
+                  <div
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '10px',
+                      background: '#eff6ff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#2563eb',
+                    }}
+                  >
                     <FileText size={19} />
                   </div>
                 </div>
-                <div style={{ fontSize: '28px', fontWeight: 850, color: 'var(--ink)', letterSpacing: '-0.5px' }}>
+                <div
+                  style={{
+                    fontSize: '28px',
+                    fontWeight: 850,
+                    color: 'var(--ink)',
+                    letterSpacing: '-0.5px',
+                  }}
+                >
                   {dashboard.totals.publications.toLocaleString()}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '4px' }}>
@@ -587,17 +870,61 @@ function AnalyticsContent() {
               </div>
 
               {/* Card 3: Me gusta */}
-              <div style={{ background: '#ffffff', borderRadius: '16px', padding: '22px 24px', border: '1px solid var(--line)', boxShadow: 'var(--shadow-card)', position: 'relative', overflow: 'hidden' }}>
-                <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '3px', background: 'linear-gradient(90deg, #ec4899, #f43f5e)' }} />
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div
+                style={{
+                  background: '#ffffff',
+                  borderRadius: '16px',
+                  padding: '22px 24px',
+                  border: '1px solid var(--line)',
+                  boxShadow: 'var(--shadow-card)',
+                  position: 'relative',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: '3px',
+                    background: 'linear-gradient(90deg, #ec4899, #f43f5e)',
+                  }}
+                />
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '12px',
+                  }}
+                >
                   <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--muted)' }}>
                     Me gusta recibidos
                   </span>
-                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: '#fff1f2', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#e11d48' }}>
+                  <div
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '10px',
+                      background: '#fff1f2',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#e11d48',
+                    }}
+                  >
                     <ThumbsUp size={19} />
                   </div>
                 </div>
-                <div style={{ fontSize: '28px', fontWeight: 850, color: 'var(--ink)', letterSpacing: '-0.5px' }}>
+                <div
+                  style={{
+                    fontSize: '28px',
+                    fontWeight: 850,
+                    color: 'var(--ink)',
+                    letterSpacing: '-0.5px',
+                  }}
+                >
                   {dashboard.totals.likes.toLocaleString()}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '4px' }}>
@@ -606,17 +933,61 @@ function AnalyticsContent() {
               </div>
 
               {/* Card 4: Comentarios */}
-              <div style={{ background: '#ffffff', borderRadius: '16px', padding: '22px 24px', border: '1px solid var(--line)', boxShadow: 'var(--shadow-card)', position: 'relative', overflow: 'hidden' }}>
-                <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '3px', background: 'linear-gradient(90deg, #f59e0b, #d97706)' }} />
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div
+                style={{
+                  background: '#ffffff',
+                  borderRadius: '16px',
+                  padding: '22px 24px',
+                  border: '1px solid var(--line)',
+                  boxShadow: 'var(--shadow-card)',
+                  position: 'relative',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: '3px',
+                    background: 'linear-gradient(90deg, #f59e0b, #d97706)',
+                  }}
+                />
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '12px',
+                  }}
+                >
                   <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--muted)' }}>
                     Comentarios recibidos
                   </span>
-                  <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: '#fffbeb', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#d97706' }}>
+                  <div
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '10px',
+                      background: '#fffbeb',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#d97706',
+                    }}
+                  >
                     <MessageCircle size={19} />
                   </div>
                 </div>
-                <div style={{ fontSize: '28px', fontWeight: 850, color: 'var(--ink)', letterSpacing: '-0.5px' }}>
+                <div
+                  style={{
+                    fontSize: '28px',
+                    fontWeight: 850,
+                    color: 'var(--ink)',
+                    letterSpacing: '-0.5px',
+                  }}
+                >
                   {dashboard.totals.comments.toLocaleString()}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '4px' }}>
@@ -626,12 +997,32 @@ function AnalyticsContent() {
             </div>
 
             {/* Views por día (Chart Section) */}
-            <div style={{ background: '#ffffff', borderRadius: '18px', border: '1px solid var(--line)', padding: '26px 28px', marginBottom: '28px', boxShadow: 'var(--shadow-card)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+            <div
+              style={{
+                background: '#ffffff',
+                borderRadius: '18px',
+                border: '1px solid var(--line)',
+                padding: '26px 28px',
+                marginBottom: '28px',
+                boxShadow: 'var(--shadow-card)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  flexWrap: 'wrap',
+                  gap: '12px',
+                  marginBottom: '20px',
+                }}
+              >
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <Eye size={20} color="var(--primary)" />
-                    <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--ink)' }}>
+                    <h2
+                      style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--ink)' }}
+                    >
                       Views por día
                     </h2>
                   </div>
@@ -653,7 +1044,15 @@ function AnalyticsContent() {
             </div>
 
             {/* Resumen por Page (Table Section) */}
-            <div style={{ background: '#ffffff', borderRadius: '18px', border: '1px solid var(--line)', padding: '26px 28px', boxShadow: 'var(--shadow-card)' }}>
+            <div
+              style={{
+                background: '#ffffff',
+                borderRadius: '18px',
+                border: '1px solid var(--line)',
+                padding: '26px 28px',
+                boxShadow: 'var(--shadow-card)',
+              }}
+            >
               <div style={{ marginBottom: '18px' }}>
                 <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--ink)' }}>
                   Rendimiento por Facebook Page
@@ -664,17 +1063,38 @@ function AnalyticsContent() {
               </div>
 
               <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13.5px' }}>
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    textAlign: 'left',
+                    fontSize: '13.5px',
+                  }}
+                >
                   <thead>
-                    <tr style={{ borderBottom: '2px solid var(--line)', color: 'var(--muted)', fontWeight: 700 }}>
+                    <tr
+                      style={{
+                        borderBottom: '2px solid var(--line)',
+                        color: 'var(--muted)',
+                        fontWeight: 700,
+                      }}
+                    >
                       <th
                         onClick={() => toggleSort('name')}
                         style={{ padding: '12px 14px', cursor: 'pointer', userSelect: 'none' }}
                       >
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                          <span style={{ color: sortField === 'name' ? 'var(--primary)' : 'inherit' }}>Page</span>
+                          <span
+                            style={{ color: sortField === 'name' ? 'var(--primary)' : 'inherit' }}
+                          >
+                            Page
+                          </span>
                           {sortField === 'name' ? (
-                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                            sortDirection === 'desc' ? (
+                              <ArrowDown size={14} color="var(--primary)" />
+                            ) : (
+                              <ArrowUp size={14} color="var(--primary)" />
+                            )
                           ) : (
                             <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
                           )}
@@ -683,12 +1103,34 @@ function AnalyticsContent() {
                       <th style={{ padding: '12px 14px' }}>Estado</th>
                       <th
                         onClick={() => toggleSort('followers')}
-                        style={{ padding: '12px 14px', textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                        style={{
+                          padding: '12px 14px',
+                          textAlign: 'right',
+                          cursor: 'pointer',
+                          userSelect: 'none',
+                        }}
                       >
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
-                          <span style={{ color: sortField === 'followers' ? 'var(--primary)' : 'inherit' }}>Seguidores</span>
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            justifyContent: 'flex-end',
+                          }}
+                        >
+                          <span
+                            style={{
+                              color: sortField === 'followers' ? 'var(--primary)' : 'inherit',
+                            }}
+                          >
+                            Seguidores
+                          </span>
                           {sortField === 'followers' ? (
-                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                            sortDirection === 'desc' ? (
+                              <ArrowDown size={14} color="var(--primary)" />
+                            ) : (
+                              <ArrowUp size={14} color="var(--primary)" />
+                            )
                           ) : (
                             <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
                           )}
@@ -696,12 +1138,34 @@ function AnalyticsContent() {
                       </th>
                       <th
                         onClick={() => toggleSort('publications')}
-                        style={{ padding: '12px 14px', textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                        style={{
+                          padding: '12px 14px',
+                          textAlign: 'right',
+                          cursor: 'pointer',
+                          userSelect: 'none',
+                        }}
                       >
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
-                          <span style={{ color: sortField === 'publications' ? 'var(--primary)' : 'inherit' }}>Posts</span>
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            justifyContent: 'flex-end',
+                          }}
+                        >
+                          <span
+                            style={{
+                              color: sortField === 'publications' ? 'var(--primary)' : 'inherit',
+                            }}
+                          >
+                            Posts
+                          </span>
                           {sortField === 'publications' ? (
-                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                            sortDirection === 'desc' ? (
+                              <ArrowDown size={14} color="var(--primary)" />
+                            ) : (
+                              <ArrowUp size={14} color="var(--primary)" />
+                            )
                           ) : (
                             <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
                           )}
@@ -709,12 +1173,32 @@ function AnalyticsContent() {
                       </th>
                       <th
                         onClick={() => toggleSort('likes')}
-                        style={{ padding: '12px 14px', textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                        style={{
+                          padding: '12px 14px',
+                          textAlign: 'right',
+                          cursor: 'pointer',
+                          userSelect: 'none',
+                        }}
                       >
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
-                          <span style={{ color: sortField === 'likes' ? 'var(--primary)' : 'inherit' }}>Me gusta</span>
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            justifyContent: 'flex-end',
+                          }}
+                        >
+                          <span
+                            style={{ color: sortField === 'likes' ? 'var(--primary)' : 'inherit' }}
+                          >
+                            Me gusta
+                          </span>
                           {sortField === 'likes' ? (
-                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                            sortDirection === 'desc' ? (
+                              <ArrowDown size={14} color="var(--primary)" />
+                            ) : (
+                              <ArrowUp size={14} color="var(--primary)" />
+                            )
                           ) : (
                             <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
                           )}
@@ -722,12 +1206,34 @@ function AnalyticsContent() {
                       </th>
                       <th
                         onClick={() => toggleSort('comments')}
-                        style={{ padding: '12px 14px', textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                        style={{
+                          padding: '12px 14px',
+                          textAlign: 'right',
+                          cursor: 'pointer',
+                          userSelect: 'none',
+                        }}
                       >
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
-                          <span style={{ color: sortField === 'comments' ? 'var(--primary)' : 'inherit' }}>Comentarios</span>
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            justifyContent: 'flex-end',
+                          }}
+                        >
+                          <span
+                            style={{
+                              color: sortField === 'comments' ? 'var(--primary)' : 'inherit',
+                            }}
+                          >
+                            Comentarios
+                          </span>
                           {sortField === 'comments' ? (
-                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                            sortDirection === 'desc' ? (
+                              <ArrowDown size={14} color="var(--primary)" />
+                            ) : (
+                              <ArrowUp size={14} color="var(--primary)" />
+                            )
                           ) : (
                             <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
                           )}
@@ -735,12 +1241,32 @@ function AnalyticsContent() {
                       </th>
                       <th
                         onClick={() => toggleSort('views')}
-                        style={{ padding: '12px 14px', textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}
+                        style={{
+                          padding: '12px 14px',
+                          textAlign: 'right',
+                          cursor: 'pointer',
+                          userSelect: 'none',
+                        }}
                       >
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
-                          <span style={{ color: sortField === 'views' ? 'var(--primary)' : 'inherit' }}>Views</span>
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            justifyContent: 'flex-end',
+                          }}
+                        >
+                          <span
+                            style={{ color: sortField === 'views' ? 'var(--primary)' : 'inherit' }}
+                          >
+                            Views
+                          </span>
                           {sortField === 'views' ? (
-                            sortDirection === 'desc' ? <ArrowDown size={14} color="var(--primary)" /> : <ArrowUp size={14} color="var(--primary)" />
+                            sortDirection === 'desc' ? (
+                              <ArrowDown size={14} color="var(--primary)" />
+                            ) : (
+                              <ArrowUp size={14} color="var(--primary)" />
+                            )
                           ) : (
                             <ArrowUpDown size={13} style={{ opacity: 0.35 }} />
                           )}
@@ -750,33 +1276,65 @@ function AnalyticsContent() {
                   </thead>
                   <tbody>
                     {sortedPages.map((p) => (
-                      <tr key={p.id} style={{ borderBottom: '1px solid var(--line-subtle)', transition: 'background 0.15s ease' }}>
+                      <tr
+                        key={p.id}
+                        style={{
+                          borderBottom: '1px solid var(--line-subtle)',
+                          transition: 'background 0.15s ease',
+                        }}
+                      >
                         <td style={{ padding: '14px 14px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                             {p.pictureUrl ? (
                               <img
                                 src={p.pictureUrl}
                                 alt={p.name}
-                                style={{ width: '32px', height: '32px', borderRadius: '50%', objectFit: 'cover' }}
+                                style={{
+                                  width: '32px',
+                                  height: '32px',
+                                  borderRadius: '50%',
+                                  objectFit: 'cover',
+                                }}
                               />
                             ) : (
-                              <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'var(--primary-light)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--primary)', fontWeight: 700, fontSize: '13px' }}>
+                              <div
+                                style={{
+                                  width: '32px',
+                                  height: '32px',
+                                  borderRadius: '50%',
+                                  background: 'var(--primary-light)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  color: 'var(--primary)',
+                                  fontWeight: 700,
+                                  fontSize: '13px',
+                                }}
+                              >
                                 {p.name.charAt(0)}
                               </div>
                             )}
                             <div>
                               <div style={{ fontWeight: 750, color: 'var(--ink)' }}>{p.name}</div>
-                              <div style={{ fontSize: '11px', color: 'var(--muted)' }}>ID: {p.facebookPageId}</div>
+                              <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                                ID: {p.facebookPageId}
+                              </div>
                             </div>
                           </div>
                         </td>
                         <td style={{ padding: '14px 14px' }}>
                           {p.analyticsAvailable ? (
-                            <span className="badge success" style={{ fontSize: '11px', padding: '3px 8px' }}>
+                            <span
+                              className="badge success"
+                              style={{ fontSize: '11px', padding: '3px 8px' }}
+                            >
                               Activa
                             </span>
                           ) : (
-                            <span className="badge warn" style={{ fontSize: '11px', padding: '3px 8px' }}>
+                            <span
+                              className="badge warn"
+                              style={{ fontSize: '11px', padding: '3px 8px' }}
+                            >
                               Reautorizar
                             </span>
                           )}
@@ -787,13 +1345,34 @@ function AnalyticsContent() {
                         <td style={{ padding: '14px 14px', textAlign: 'right', fontWeight: 600 }}>
                           {p.publications.toLocaleString()}
                         </td>
-                        <td style={{ padding: '14px 14px', textAlign: 'right', fontWeight: 600, color: '#e11d48' }}>
+                        <td
+                          style={{
+                            padding: '14px 14px',
+                            textAlign: 'right',
+                            fontWeight: 600,
+                            color: '#e11d48',
+                          }}
+                        >
                           {p.likes.toLocaleString()}
                         </td>
-                        <td style={{ padding: '14px 14px', textAlign: 'right', fontWeight: 600, color: '#d97706' }}>
+                        <td
+                          style={{
+                            padding: '14px 14px',
+                            textAlign: 'right',
+                            fontWeight: 600,
+                            color: '#d97706',
+                          }}
+                        >
                           {p.comments.toLocaleString()}
                         </td>
-                        <td style={{ padding: '14px 14px', textAlign: 'right', fontWeight: 750, color: 'var(--primary)' }}>
+                        <td
+                          style={{
+                            padding: '14px 14px',
+                            textAlign: 'right',
+                            fontWeight: 750,
+                            color: 'var(--primary)',
+                          }}
+                        >
                           {p.views.toLocaleString()}
                         </td>
                       </tr>
@@ -814,8 +1393,18 @@ export default function AnalyticsPage() {
     <Suspense
       fallback={
         <AppShell>
-          <main className="content" style={{ maxWidth: '1200px', margin: '0 auto', paddingBottom: '60px' }}>
-            <div style={{ height: '80px', background: '#ffffff', borderRadius: '16px', marginBottom: '24px' }} />
+          <main
+            className="content"
+            style={{ maxWidth: '1200px', margin: '0 auto', paddingBottom: '60px' }}
+          >
+            <div
+              style={{
+                height: '80px',
+                background: '#ffffff',
+                borderRadius: '16px',
+                marginBottom: '24px',
+              }}
+            />
           </main>
         </AppShell>
       }

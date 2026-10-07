@@ -72,9 +72,11 @@ describe('MetaGraphClient analytics methods', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('obtiene el perfil analitico de una pagina con followers_count', async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
-      new Response(JSON.stringify({ id: 'page-123', followers_count: 5432 }), { status: 200 }),
-    );
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'page-123', followers_count: 5432 }), { status: 200 }),
+      );
     vi.stubGlobal('fetch', fetchMock);
 
     const client = new MetaGraphClient();
@@ -85,9 +87,9 @@ describe('MetaGraphClient analytics methods', () => {
   });
 
   it('devuelve followersCount null si la respuesta no lo contiene', async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
-      new Response(JSON.stringify({ id: 'page-123' }), { status: 200 }),
-    );
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'page-123' }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
 
     const client = new MetaGraphClient();

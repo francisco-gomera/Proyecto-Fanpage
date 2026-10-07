@@ -261,7 +261,7 @@ ANALYTICS_PAGE_TIMEOUT_MS=120000
 Usar:
 
 ```ts
-signal: AbortSignal.timeout(timeoutMs)
+signal: AbortSignal.timeout(timeoutMs);
 ```
 
 Retry máximo total: 3 intentos.
@@ -333,7 +333,7 @@ Crear helper:
 canUseFacebookAnalytics({
   grantedTasks,
   grantedScopes,
-})
+});
 ```
 
 Solo disponible si existe:
@@ -507,8 +507,7 @@ POST /analytics/sync
 Añadir:
 
 ```ts
-const [syncRun, setSyncRun] =
-  useState<AnalyticsSyncStatusDto | null>(null);
+const [syncRun, setSyncRun] = useState<AnalyticsSyncStatusDto | null>(null);
 ```
 
 Poll cada 2.5–3 s mientras esté `PENDING/RUNNING`.
@@ -619,7 +618,7 @@ para no mostrar 0 cuando aún no existe snapshot.
 Antes de convertir:
 
 ```ts
-Number(record.viewsCount)
+Number(record.viewsCount);
 ```
 
 validar contra `Number.MAX_SAFE_INTEGER`.
@@ -834,6 +833,7 @@ Las tablas analytics actuales ya cuelgan de `FacebookPage` con cascade.
 ## 42. Rollout
 
 ### Release 1
+
 ```text
 AnalyticsSyncRun
 workspace isolation
@@ -843,6 +843,7 @@ Meta timeout
 ```
 
 ### Release 2
+
 ```text
 Worker runner
 ANALYTICS_RUNNER_ENABLED=true
@@ -852,6 +853,7 @@ ANALYTICS_AUTO_SYNC_ENABLED=false
 Probar 1, 5, 20 y 74 Pages.
 
 ### Release 3
+
 ```text
 bulk writes
 incremental sync
@@ -860,6 +862,7 @@ analytics timestamps
 ```
 
 ### Release 4
+
 ```text
 UI progress
 reload resume
@@ -867,6 +870,7 @@ freshness/no-data
 ```
 
 ### Release 5
+
 ```text
 ANALYTICS_AUTO_SYNC_ENABLED=true
 ```

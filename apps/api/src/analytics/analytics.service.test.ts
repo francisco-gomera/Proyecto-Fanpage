@@ -24,9 +24,9 @@ describe('AnalyticsService', () => {
   it('lanza NotFoundException (PAGE_NOT_OWNED) si la pageId no pertenece al workspace', async () => {
     prismaMock.facebookPage.findMany.mockResolvedValueOnce([]);
 
-    await expect(
-      service.getDashboard('ws-1', { pageId: 'alien-page' }),
-    ).rejects.toThrow(NotFoundException);
+    await expect(service.getDashboard('ws-1', { pageId: 'alien-page' })).rejects.toThrow(
+      NotFoundException,
+    );
   });
 
   it('devuelve dashboard vacio con timeline en 0 si no hay pages seleccionadas', async () => {

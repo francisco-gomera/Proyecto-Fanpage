@@ -174,10 +174,13 @@ export class MetaAnalyticsClient {
         if (attempt < maxRetries && isTransient) {
           attempt++;
           const delay = Math.min(500 * Math.pow(2, attempt), 3000);
-          logger.warn(`Retrying Meta analytics request (attempt ${attempt}/${maxRetries}) after ${delay}ms`, {
-            path,
-            errorCategory: error.category ?? error.name,
-          });
+          logger.warn(
+            `Retrying Meta analytics request (attempt ${attempt}/${maxRetries}) after ${delay}ms`,
+            {
+              path,
+              errorCategory: error.category ?? error.name,
+            },
+          );
           await new Promise((r) => setTimeout(r, delay));
           continue;
         }
@@ -302,7 +305,9 @@ export class MetaAnalyticsClient {
         err?.code === '10' ||
         err?.code === '100'
       ) {
-        logger.warn(`Views insights permission or metric missing for Page ${pageId}: ${err.userMessage || err.message}`);
+        logger.warn(
+          `Views insights permission or metric missing for Page ${pageId}: ${err.userMessage || err.message}`,
+        );
         const permError = new Error('ANALYTICS_PERMISSION_REQUIRED');
         (permError as any).category = 'PERMISSION';
         throw permError;

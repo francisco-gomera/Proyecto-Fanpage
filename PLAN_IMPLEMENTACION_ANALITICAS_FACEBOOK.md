@@ -361,7 +361,7 @@ No dispersar `fetch()` por services.
 Añadir:
 
 ```ts
-getPageAnalyticsProfile(pageId, pageToken)
+getPageAnalyticsProfile(pageId, pageToken);
 ```
 
 Retorno:
@@ -381,7 +381,7 @@ listPublishedPostMetrics({
   pageToken,
   since,
   until,
-})
+});
 ```
 
 Retorno:
@@ -392,7 +392,7 @@ Array<{
   createdAt: Date;
   likeCount: number;
   commentCount: number;
-}>
+}>;
 ```
 
 Debe soportar paging completo y protección de cursor repetido.
@@ -405,7 +405,7 @@ getDailyPageViews({
   pageToken,
   since,
   until,
-})
+});
 ```
 
 Retorno:
@@ -414,7 +414,7 @@ Retorno:
 Array<{
   date: Date;
   views: bigint;
-}>
+}>;
 ```
 
 El resto del sistema no debe conocer la respuesta cruda de Graph Insights.
@@ -489,7 +489,7 @@ GET /analytics?days=28&pageId=<internal-id>
 En `@fanpage/contracts`:
 
 ```ts
-analyticsQuerySchema
+analyticsQuerySchema;
 ```
 
 Con:

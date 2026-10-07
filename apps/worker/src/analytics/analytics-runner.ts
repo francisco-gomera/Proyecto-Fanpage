@@ -143,21 +143,24 @@ export class AnalyticsRunner {
 
     // Start background heartbeat while processing
     const heartbeatIntervalMs = Number(process.env.ANALYTICS_RUN_HEARTBEAT_MS || 60000);
-    this.heartbeatTimer = setInterval(() => {
-      if (this.currentRunId) {
-        this.db.analyticsSyncRun
-          .update({
-            where: { id: this.currentRunId },
-            data: { heartbeatAt: new Date() },
-          })
-          .catch((err) => {
-            logger.warn('Failed to update analytics run heartbeat', {
-              runId: this.currentRunId,
-              error: err?.message,
+    this.heartbeatTimer = setInterval(
+      () => {
+        if (this.currentRunId) {
+          this.db.analyticsSyncRun
+            .update({
+              where: { id: this.currentRunId },
+              data: { heartbeatAt: new Date() },
+            })
+            .catch((err) => {
+              logger.warn('Failed to update analytics run heartbeat', {
+                runId: this.currentRunId,
+                error: err?.message,
+              });
             });
-          });
-      }
-    }, Math.floor(heartbeatIntervalMs / 2));
+        }
+      },
+      Math.floor(heartbeatIntervalMs / 2),
+    );
 
     try {
       // Load eligible pages strictly within workspace

@@ -44,11 +44,8 @@ describe('contracts', () => {
     expect(() => analyticsQuerySchema.parse({ days: 14 })).toThrow();
   });
   it('validates combined analytics permissions and availability states', async () => {
-    const {
-      canUseFacebookAnalytics,
-      resolveAnalyticsAvailability,
-      analyticsSyncRequestSchema,
-    } = await import('./index.js');
+    const { canUseFacebookAnalytics, resolveAnalyticsAvailability, analyticsSyncRequestSchema } =
+      await import('./index.js');
 
     expect(
       canUseFacebookAnalytics({

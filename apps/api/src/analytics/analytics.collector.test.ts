@@ -31,9 +31,9 @@ describe('AnalyticsCollector', () => {
           commentCount: 3,
         },
       ]),
-      getDailyPageViews: vi.fn().mockResolvedValue([
-        { date: new Date('2026-09-21T00:00:00.000Z'), views: 300n },
-      ]),
+      getDailyPageViews: vi
+        .fn()
+        .mockResolvedValue([{ date: new Date('2026-09-21T00:00:00.000Z'), views: 300n }]),
     };
 
     vaultMock = {
