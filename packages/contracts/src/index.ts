@@ -46,6 +46,7 @@ export const presignMediaSchema = z.object({
 export const createPostSchema = z.object({
   facebookPageId: z.string().min(1),
   mediaAssetId: z.string().min(1),
+  coverPhotoAssetId: z.string().min(1).nullable().optional(),
   message: z.string().max(63206).default(''),
   firstComment: z
     .string()

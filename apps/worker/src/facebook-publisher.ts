@@ -23,6 +23,7 @@ export interface FacebookPublisher {
     token: string;
     mediaUrl: string;
     message: string;
+    thumbUrl?: string;
   }): Promise<PublishedObject>;
   getVideoStatus(input: { objectId: string; token: string }): Promise<VideoProcessingStatus>;
   publishPageComment(input: {
@@ -276,11 +277,15 @@ export class MetaFacebookPublisher implements FacebookPublisher {
     return { objectId: r.id, postId: r.post_id, processingRequired: false };
   }
 
-  async publishVideo(i: { pageId: string; token: string; mediaUrl: string; message: string }) {
-    const r = await this.call<{ id: string }>(`${i.pageId}/videos`, i.token, 'POST', {
+  async publishVideo(i: { pageId: string; token: string; mediaUrl: string; message: string; thumbUrl?: string }) {
+    const body: Record<string, string> = {
       file_url: i.mediaUrl,
       description: i.message,
-    });
+    };
+    if (i.thumbUrl) {
+      body.thumb_url = i.thumbUrl;
+    }
+    const r = await this.call<{ id: string }>(`${i.pageId}/videos`, i.token, 'POST', body);
     return { objectId: r.id, processingRequired: true };
   }
 

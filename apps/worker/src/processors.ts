@@ -67,7 +67,7 @@ export class Processors {
   private async post(job: Job<PublishMediaJobV1>) {
     const p = await this.db.scheduledPost.findUnique({
       where: { id: job.data.postId },
-      include: { facebookPage: true, mediaAsset: true },
+      include: { facebookPage: true, mediaAsset: true, coverPhotoAsset: true },
     });
     return !p || p.revision !== job.data.revision ? null : p;
   }
@@ -211,6 +211,19 @@ export class Processors {
 
       const activeStorageKey = post.mediaAsset.processedStorageKey ?? post.mediaAsset.storageKey;
       const mediaUrl = await this.storage.getUrl(activeStorageKey);
+
+      // Resolve cover photo URL (only for videos with a custom thumbnail)
+      let thumbUrl: string | undefined;
+      if (post.mediaAsset.type === 'VIDEO' && post.coverPhotoAsset) {
+        const coverKey =
+          post.coverPhotoAsset.processedStorageKey ?? post.coverPhotoAsset.storageKey;
+        try {
+          thumbUrl = await this.storage.getUrl(coverKey);
+        } catch {
+          log.warn('cover_photo_url_failed', { postId: post.id });
+        }
+      }
+
       const result: PublishedObject =
         post.mediaAsset.type === 'IMAGE'
           ? await this.publisher.publishPhoto({
@@ -224,6 +237,7 @@ export class Processors {
               token,
               mediaUrl,
               message: post.message,
+              thumbUrl,
             });
 
       if (result.processingRequired) {

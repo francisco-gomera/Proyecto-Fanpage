@@ -51,6 +51,7 @@ export class PostsService {
     publicationGroupId: true,
     facebookPageId: true,
     mediaAssetId: true,
+    coverPhotoAssetId: true,
     message: true,
     firstComment: true,
     status: true,
@@ -91,6 +92,18 @@ export class PostsService {
         processedDeletedAt: true,
       },
     },
+    coverPhotoAsset: {
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        originalName: true,
+        mimeType: true,
+        storageKey: true,
+        processedStorageKey: true,
+        thumbnailStorageKey: true,
+      },
+    },
   };
 
   private detailInclude = {
@@ -116,6 +129,18 @@ export class PostsService {
         thumbnailStorageKey: true,
         rawDeletedAt: true,
         processedDeletedAt: true,
+      },
+    },
+    coverPhotoAsset: {
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        originalName: true,
+        mimeType: true,
+        storageKey: true,
+        processedStorageKey: true,
+        thumbnailStorageKey: true,
       },
     },
     attempts: { orderBy: { startedAt: 'desc' as const }, take: 10 },
@@ -191,6 +216,7 @@ export class PostsService {
           publicationGroupId,
           facebookPageId: value.facebookPageId,
           mediaAssetId: value.mediaAssetId,
+          coverPhotoAssetId: value.coverPhotoAssetId ?? null,
           message: value.message,
           firstComment: value.firstComment,
           scheduledFor,
@@ -280,6 +306,7 @@ export class PostsService {
         publicationGroupId,
         facebookPageId,
         mediaAssetId: value.mediaAssetId,
+        coverPhotoAssetId: value.coverPhotoAssetId ?? null,
         message: value.message,
         firstComment: value.firstComment,
         scheduledFor,

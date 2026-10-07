@@ -294,7 +294,8 @@ model MediaAsset {
   createdAt            DateTime        @default(now())
   updatedAt            DateTime        @updatedAt
   workspace            Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  posts                ScheduledPost[]
+  posts                ScheduledPost[] @relation("PostMainMedia")
+  coverPosts           ScheduledPost[] @relation("PostCoverPhoto")
 
   @@index([workspaceId, status])
   @@index([status, processingLeaseUntil])
@@ -306,6 +307,7 @@ model ScheduledPost {
   workspaceId             String
   facebookPageId          String
   mediaAssetId            String
+  coverPhotoAssetId       String?
   publicationGroupId      String?
   message                 String
   firstComment            String?
@@ -334,7 +336,8 @@ model ScheduledPost {
   updatedAt               DateTime             @updatedAt
   workspace               Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   facebookPage            FacebookPage         @relation(fields: [facebookPageId], references: [id], onDelete: Restrict)
-  mediaAsset              MediaAsset           @relation(fields: [mediaAssetId], references: [id], onDelete: Restrict)
+  mediaAsset              MediaAsset           @relation("PostMainMedia", fields: [mediaAssetId], references: [id], onDelete: Restrict)
+  coverPhotoAsset         MediaAsset?          @relation("PostCoverPhoto", fields: [coverPhotoAssetId], references: [id], onDelete: SetNull)
   attempts                PublicationAttempt[]
 
   @@index([workspaceId, scheduledFor])

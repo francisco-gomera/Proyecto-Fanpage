@@ -1,7 +1,7 @@
 'use client';
 
 import type { SafeFacebookPageDto } from '@fanpage/contracts';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AppShell } from '../../../components/app-shell';
 import { api, uploadDirect } from '../../../lib/api';
@@ -27,6 +27,9 @@ const regionNames: Record<string, string> = {
   Other: 'Otras',
 };
 
+// ─── Cover-photo picker modes ─────────────────────────────────────────────────
+type CoverMode = 'none' | 'upload' | 'frame';
+
 export default function Composer() {
   const router = useRouter();
   const [detectedTimeZone, setDetectedTimeZone] = useState('UTC');
@@ -44,13 +47,27 @@ export default function Composer() {
   const [succeeded, setSucceeded] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  // ── Cover photo state ──────────────────────────────────────────────────────
+  const [coverMode, setCoverMode] = useState<CoverMode>('none');
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverPreview, setCoverPreview] = useState('');
+  const [frameTime, setFrameTime] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [capturedFrame, setCapturedFrame] = useState(''); // data-URL from canvas
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hiddenVideoRef = useRef<HTMLVideoElement>(null); // hidden video for frame capture
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+  const isVideo = !!file && file.type.startsWith('video/');
+
   useEffect(() => {
     const detected = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     setDetectedTimeZone(detected);
     setTimezone((current) => (current === 'UTC' ? detected : current));
   }, []);
 
-  // Parse date and time from URL parameters (e.g. from calendar day or hour click)
+  // Parse date and time from URL parameters
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -63,13 +80,14 @@ export default function Composer() {
         const now = new Date();
         const parts = (timeParam || '').split(':');
         const hh = parts[0] ? parts[0].padStart(2, '0') : String(now.getHours()).padStart(2, '0');
-        const mm = parts[1] ? parts[1].padStart(2, '0') : String(now.getMinutes()).padStart(2, '0');
+        const mm = parts[1]
+          ? parts[1].padStart(2, '0')
+          : String(now.getMinutes()).padStart(2, '0');
         finalDateTime = `${dateParam}T${hh}:${mm}`;
       } else if (timeParam && !dateParam.includes(':')) {
         finalDateTime = `${dateParam.split('T')[0]}T${timeParam}`;
       }
 
-      // Check if the parameter date is in the past; if so, default to now + 5 min
       const testDate = new Date(finalDateTime);
       if (!isNaN(testDate.getTime())) {
         if (testDate.getTime() < Date.now()) {
@@ -86,7 +104,6 @@ export default function Composer() {
     }
   }, []);
 
-  // Compute minimum datetime allowed (now) for datetime-local picker
   const minDateTime = useMemo(() => {
     const now = new Date();
     const yyyy = now.getFullYear();
@@ -135,13 +152,78 @@ export default function Composer() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [publishAction, busy]);
 
+  // ── Reset cover when file changes ─────────────────────────────────────────
   function choose(nextFile: File | null) {
     setFile(nextFile);
     setProgress(0);
     if (preview) URL.revokeObjectURL(preview);
     setPreview(nextFile ? URL.createObjectURL(nextFile) : '');
+    // reset cover photo
+    clearCoverState();
   }
 
+  function clearCoverState() {
+    setCoverMode('none');
+    if (coverPreview) URL.revokeObjectURL(coverPreview);
+    setCoverFile(null);
+    setCoverPreview('');
+    setCapturedFrame('');
+    setFrameTime(0);
+    setVideoDuration(0);
+  }
+
+  // ── Cover: upload an image file ───────────────────────────────────────────
+  function chooseCoverFile(nextCover: File | null) {
+    if (coverPreview && coverFile) URL.revokeObjectURL(coverPreview);
+    setCoverFile(nextCover);
+    setCapturedFrame('');
+    setCoverPreview(nextCover ? URL.createObjectURL(nextCover) : '');
+  }
+
+  // ── Cover: capture frame from video ──────────────────────────────────────
+  const onVideoLoaded = useCallback(() => {
+    const vid = hiddenVideoRef.current;
+    if (vid && vid.duration && isFinite(vid.duration)) {
+      setVideoDuration(vid.duration);
+    }
+  }, []);
+
+  // Seek to frameTime and draw on canvas when slider moves
+  useEffect(() => {
+    const vid = hiddenVideoRef.current;
+    if (!vid || coverMode !== 'frame') return;
+    vid.currentTime = frameTime;
+  }, [frameTime, coverMode]);
+
+  function captureCurrentFrame() {
+    const vid = hiddenVideoRef.current;
+    const canvas = canvasRef.current;
+    if (!vid || !canvas) return;
+    canvas.width = vid.videoWidth || 1280;
+    canvas.height = vid.videoHeight || 720;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    setCapturedFrame(dataUrl);
+    setCoverFile(null);
+    setCoverPreview('');
+  }
+
+  // Convert data-url to File for upload
+  function dataUrlToFile(dataUrl: string, name: string): File {
+    const arr = dataUrl.split(',');
+    const mime = arr[0]?.match(/:(.*?);/)?.[1] ?? 'image/jpeg';
+    const bstr = atob(arr[1] ?? '');
+    const u8arr = new Uint8Array(bstr.length);
+    for (let i = 0; i < bstr.length; i++) u8arr[i] = bstr.charCodeAt(i);
+    return new File([u8arr], name, { type: mime });
+  }
+
+  // ── Derived: which cover image will be used? ──────────────────────────────
+  const effectiveCoverPreview = coverPreview || capturedFrame;
+
+  // ── Publish flow ──────────────────────────────────────────────────────────
   function openPageSelection(action: PublishAction) {
     setSucceeded(false);
     if (!file) {
@@ -183,6 +265,43 @@ export default function Composer() {
     );
   }
 
+  async function uploadCoverAsset(): Promise<string | null> {
+    // Determine which cover file to upload
+    let fileToUpload: File | null = null;
+    if (coverFile) {
+      fileToUpload = coverFile;
+    } else if (capturedFrame) {
+      fileToUpload = dataUrlToFile(capturedFrame, 'cover-frame.jpg');
+    }
+    if (!fileToUpload) return null;
+
+    const presign = await api<{
+      media: { id: string };
+      upload: { url: string; headers: Record<string, string> };
+    }>('/media/presign', {
+      method: 'POST',
+      body: JSON.stringify({
+        fileName: fileToUpload.name,
+        mimeType: fileToUpload.type,
+        sizeBytes: fileToUpload.size,
+      }),
+    });
+    await uploadDirect(presign.upload.url, fileToUpload, presign.upload.headers, () => {});
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await api(`/media/${presign.media.id}/complete`, { method: 'POST' });
+        break;
+      } catch (err) {
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 600));
+        } else {
+          throw err;
+        }
+      }
+    }
+    return presign.media.id;
+  }
+
   async function submit() {
     if (!file || !publishAction || selectedPageIds.length === 0) return;
     setBusy(true);
@@ -215,6 +334,13 @@ export default function Composer() {
         }
       }
 
+      // Upload cover photo if provided (only for videos)
+      let coverPhotoAssetId: string | null = null;
+      if (isVideo && coverMode !== 'none' && effectiveCoverPreview) {
+        setStatus('Subiendo imagen de portada…');
+        coverPhotoAssetId = await uploadCoverAsset();
+      }
+
       const publishNow = publishAction === 'now';
       if (!publishNow) {
         const utcIso = zonedDateTimeToUtc(date, timezone);
@@ -229,6 +355,7 @@ export default function Composer() {
         body: JSON.stringify({
           facebookPageIds: selectedPageIds,
           mediaAssetId: presign.media.id,
+          coverPhotoAssetId,
           message,
           firstComment: comment,
           scheduledFor: publishNow ? null : zonedDateTimeToUtc(date, timezone),
@@ -390,7 +517,7 @@ export default function Composer() {
             <img className="preview" src={preview} alt="Vista previa del contenido" />
           )}
           {preview && file?.type.startsWith('video/') && (
-            <video className="preview" src={preview} controls />
+            <video ref={videoRef} className="preview" src={preview} controls />
           )}
           {(busy || progress > 0) && (
             <div
@@ -460,6 +587,263 @@ export default function Composer() {
               </div>
             </div>
           )}
+
+          {/* ─── Cover photo section (only for videos) ─────────────────────── */}
+          {isVideo && (
+            <div style={{ marginTop: 20 }}>
+              {/* Hidden elements for frame capture */}
+              <video
+                ref={hiddenVideoRef}
+                src={preview}
+                style={{ display: 'none' }}
+                preload="metadata"
+                onLoadedMetadata={onVideoLoaded}
+                onSeeked={() => {
+                  if (coverMode === 'frame') captureCurrentFrame();
+                }}
+              />
+              <canvas ref={canvasRef} style={{ display: 'none' }} />
+
+              {/* Header */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: 10,
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 700,
+                    color: 'var(--ink)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  🖼️ Imagen de portada del video
+                </span>
+                {coverMode !== 'none' && (
+                  <button
+                    type="button"
+                    onClick={clearCoverState}
+                    style={{
+                      fontSize: 11,
+                      color: '#64748b',
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      padding: '2px 6px',
+                      borderRadius: 4,
+                    }}
+                  >
+                    × Eliminar portada
+                  </button>
+                )}
+              </div>
+
+              {coverMode === 'none' && (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: 8,
+                  }}
+                >
+                  <button
+                    id="cover-upload-btn"
+                    type="button"
+                    onClick={() => setCoverMode('upload')}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '14px 10px',
+                      background: 'var(--panel-2, #f8fafc)',
+                      border: '1.5px dashed var(--border, #e2e8f0)',
+                      borderRadius: 10,
+                      cursor: 'pointer',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: '#475569',
+                      transition: 'border-color 0.15s, background 0.15s',
+                    }}
+                    onMouseEnter={(e) => {
+                      (e.currentTarget as HTMLButtonElement).style.borderColor = '#6366f1';
+                      (e.currentTarget as HTMLButtonElement).style.background = '#eef2ff';
+                    }}
+                    onMouseLeave={(e) => {
+                      (e.currentTarget as HTMLButtonElement).style.borderColor =
+                        'var(--border, #e2e8f0)';
+                      (e.currentTarget as HTMLButtonElement).style.background =
+                        'var(--panel-2, #f8fafc)';
+                    }}
+                  >
+                    <span style={{ fontSize: 22 }}>📤</span>
+                    Subir imagen
+                  </button>
+                  <button
+                    id="cover-frame-btn"
+                    type="button"
+                    onClick={() => setCoverMode('frame')}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '14px 10px',
+                      background: 'var(--panel-2, #f8fafc)',
+                      border: '1.5px dashed var(--border, #e2e8f0)',
+                      borderRadius: 10,
+                      cursor: 'pointer',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: '#475569',
+                      transition: 'border-color 0.15s, background 0.15s',
+                    }}
+                    onMouseEnter={(e) => {
+                      (e.currentTarget as HTMLButtonElement).style.borderColor = '#6366f1';
+                      (e.currentTarget as HTMLButtonElement).style.background = '#eef2ff';
+                    }}
+                    onMouseLeave={(e) => {
+                      (e.currentTarget as HTMLButtonElement).style.borderColor =
+                        'var(--border, #e2e8f0)';
+                      (e.currentTarget as HTMLButtonElement).style.background =
+                        'var(--panel-2, #f8fafc)';
+                    }}
+                  >
+                    <span style={{ fontSize: 22 }}>🎞️</span>
+                    Capturar fotograma
+                  </button>
+                </div>
+              )}
+
+              {/* Upload mode */}
+              {coverMode === 'upload' && (
+                <div>
+                  <label
+                    htmlFor="cover-file-input"
+                    style={{
+                      display: 'block',
+                      padding: '12px 14px',
+                      background: 'var(--panel-2, #f8fafc)',
+                      border: '1.5px dashed var(--border, #e2e8f0)',
+                      borderRadius: 10,
+                      cursor: 'pointer',
+                      fontSize: 13,
+                      textAlign: 'center',
+                      color: '#475569',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {coverFile ? coverFile.name : '📂 Haz clic para seleccionar imagen'}
+                    <input
+                      id="cover-file-input"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      hidden
+                      onChange={(e) => chooseCoverFile(e.target.files?.[0] ?? null)}
+                    />
+                  </label>
+                  {coverPreview && (
+                    <img
+                      src={coverPreview}
+                      alt="Portada seleccionada"
+                      style={{
+                        marginTop: 10,
+                        width: '100%',
+                        borderRadius: 8,
+                        objectFit: 'cover',
+                        maxHeight: 180,
+                        border: '2px solid #6366f1',
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* Frame capture mode */}
+              {coverMode === 'frame' && (
+                <div>
+                  <p style={{ fontSize: 12, color: '#64748b', margin: '0 0 8px' }}>
+                    Arrastra el control para seleccionar el fotograma y luego haz clic en{' '}
+                    <strong>Capturar</strong>.
+                  </p>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <input
+                      id="frame-slider"
+                      type="range"
+                      min={0}
+                      max={videoDuration || 100}
+                      step={0.05}
+                      value={frameTime}
+                      onChange={(e) => setFrameTime(Number(e.target.value))}
+                      style={{ flex: 1 }}
+                    />
+                    <span style={{ fontSize: 11, color: '#64748b', minWidth: 42, textAlign: 'right' }}>
+                      {frameTime.toFixed(1)}s
+                    </span>
+                  </div>
+                  <button
+                    id="capture-frame-btn"
+                    type="button"
+                    onClick={captureCurrentFrame}
+                    style={{
+                      marginTop: 8,
+                      width: '100%',
+                      padding: '8px 0',
+                      background: '#6366f1',
+                      color: '#fff',
+                      border: 'none',
+                      borderRadius: 8,
+                      fontWeight: 700,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                      transition: 'background 0.15s',
+                    }}
+                    onMouseEnter={(e) =>
+                      ((e.currentTarget as HTMLButtonElement).style.background = '#4f46e5')
+                    }
+                    onMouseLeave={(e) =>
+                      ((e.currentTarget as HTMLButtonElement).style.background = '#6366f1')
+                    }
+                  >
+                    📸 Capturar fotograma
+                  </button>
+                  {capturedFrame && (
+                    <div style={{ marginTop: 10 }}>
+                      <img
+                        src={capturedFrame}
+                        alt="Fotograma capturado"
+                        style={{
+                          width: '100%',
+                          borderRadius: 8,
+                          objectFit: 'cover',
+                          maxHeight: 180,
+                          border: '2px solid #6366f1',
+                        }}
+                      />
+                      <p
+                        style={{
+                          fontSize: 11,
+                          color: '#6366f1',
+                          marginTop: 4,
+                          fontWeight: 600,
+                          textAlign: 'center',
+                        }}
+                      >
+                        ✅ Fotograma listo como portada
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          {/* ─────────────────────────────────────────────────────────────────── */}
         </aside>
       </div>
 
@@ -599,9 +983,7 @@ export default function Composer() {
                     {file ? (file.size / (1024 * 1024)).toFixed(1) : 0} MB
                   </span>
                   <span>
-                    {progress === 100
-                      ? 'Configurando agenda...'
-                      : 'Por favor no cierres la ventana'}
+                    {progress === 100 ? 'Configurando agenda...' : 'Por favor no cierres la ventana'}
                   </span>
                 </div>
               </div>
