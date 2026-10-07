@@ -127,6 +127,7 @@ describe('AnalyticsCollector', () => {
 
     const [res1, res2] = await Promise.all([promise1, promise2]);
 
+    expect(res1).toBeDefined();
     expect(res2.pagesAttempted).toBe(0);
     expect(res2.durationMs).toBe(0);
   });

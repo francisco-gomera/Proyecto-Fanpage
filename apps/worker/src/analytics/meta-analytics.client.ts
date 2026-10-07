@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import zlib from 'node:zlib';
-import { classifyMetaError, type MetaApiError } from '@fanpage/contracts';
+import { classifyMetaError } from '@fanpage/contracts';
 import { StructuredLogger } from '@fanpage/logger';
 
 const logger = new StructuredLogger({ context: 'MetaAnalyticsClient' });
@@ -119,7 +119,11 @@ export class MetaAnalyticsClient {
     while (true) {
       try {
         const url = new URL(`${this.baseUrl}/${path.replace(/^\//, '')}`);
-        const { token, retries, timeoutMs: _, ...requestInit } = init;
+        const token = init.token;
+        const requestInit: RequestInit = { ...init };
+        delete (requestInit as { token?: string }).token;
+        delete (requestInit as { retries?: number }).retries;
+        delete (requestInit as { timeoutMs?: number }).timeoutMs;
 
         if (token) {
           url.searchParams.set('access_token', token);

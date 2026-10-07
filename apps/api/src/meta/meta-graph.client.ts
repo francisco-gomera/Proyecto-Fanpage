@@ -131,7 +131,10 @@ export class MetaGraphClient {
     while (true) {
       try {
         const url = new URL(`${this.baseUrl}/${path.replace(/^\//, '')}`);
-        const { token, retries, ...requestInit } = init;
+        const token = init.token;
+        const requestInit: RequestInit = { ...init };
+        delete (requestInit as { token?: string }).token;
+        delete (requestInit as { retries?: number }).retries;
         if (token) {
           url.searchParams.set('access_token', token);
           url.searchParams.set('appsecret_proof', this.proof(token));
