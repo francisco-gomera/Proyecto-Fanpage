@@ -441,20 +441,25 @@ export default function Composer() {
 
       setSucceeded(true);
       const firstPost = result.posts?.[0];
-      const targetDate =
-        firstPost?.scheduledFor ||
-        (publishNow ? new Date().toISOString() : zonedDateTimeToUtc(date, timezone));
-      const highlightParam = firstPost?.id ? `&highlight=${firstPost.id}` : '';
 
-      setStatus(
-        publishNow
-          ? `¡Publicación encolada! Redirigiendo al calendario…`
-          : `¡Publicación programada! Redirigiendo al calendario…`,
-      );
-
-      router.push(
-        `/calendar?date=${encodeURIComponent(new Date(targetDate).toISOString())}${highlightParam}`,
-      );
+      if (firstPost?.id) {
+        setStatus(
+          publishNow
+            ? `¡Publicación encolada! Redirigiendo al detalle…`
+            : `¡Publicación programada! Redirigiendo al detalle…`,
+        );
+        router.push(`/posts/${firstPost.id}`);
+      } else {
+        const targetDate =
+          firstPost?.scheduledFor ||
+          (publishNow ? new Date().toISOString() : zonedDateTimeToUtc(date, timezone));
+        setStatus(
+          publishNow
+            ? `¡Publicación encolada! Redirigiendo al calendario…`
+            : `¡Publicación programada! Redirigiendo al calendario…`,
+        );
+        router.push(`/calendar?date=${encodeURIComponent(new Date(targetDate).toISOString())}`);
+      }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'No se pudo guardar la publicación.');
     } finally {
