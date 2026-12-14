@@ -34,6 +34,7 @@ const regionNames: Record<string, string> = {
 
 // ─── Cover-photo picker modes ─────────────────────────────────────────────────
 type CoverMode = 'none' | 'upload' | 'frame';
+const AI_REEL_PREFERENCE_KEY = 'fanpage:ai-reel-disclosure';
 
 export default function Composer() {
   const router = useRouter();
@@ -51,7 +52,7 @@ export default function Composer() {
   const [status, setStatus] = useState('');
   const [succeeded, setSucceeded] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [isAiGenerated, setIsAiGenerated] = useState(false);
+  const [aiPreference, setAiPreference] = useState(true);
   const [reelInspection, setReelInspection] = useState<ClientReelInspection | null>(null);
   const [clientVideoMeta, setClientVideoMeta] = useState<{
     width: number | null;
@@ -78,6 +79,35 @@ export default function Composer() {
 
   // ── Helpers ────────────────────────────────────────────────────────────────
   const isVideo = !!file && file.type.startsWith('video/');
+  const isAiGenerated = Boolean(
+    file && isVideo && aiPreference && (!reelInspection || reelInspection.eligible),
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const saved = window.localStorage.getItem(AI_REEL_PREFERENCE_KEY);
+      if (saved === 'false') {
+        setAiPreference(false);
+      } else if (saved === 'true') {
+        setAiPreference(true);
+      }
+    } catch {
+      // Ignore storage errors in restricted browser contexts
+    }
+  }, []);
+
+  function toggleAiPreference() {
+    setAiPreference((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem(AI_REEL_PREFERENCE_KEY, String(next));
+      } catch {
+        // Ignore storage errors in restricted browser contexts
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     const detected = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -168,13 +198,12 @@ export default function Composer() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [publishAction, busy]);
 
-  // ── Reset cover & AI Reel state when file changes ────────────────────────
+  // ── Reset cover & inspect media when file changes ────────────────────────
   function choose(nextFile: File | null) {
     setFile(nextFile);
     setProgress(0);
     if (preview) URL.revokeObjectURL(preview);
     setPreview(nextFile ? URL.createObjectURL(nextFile) : '');
-    setIsAiGenerated(false);
     setClientVideoMeta(null);
     if (!nextFile) {
       setReelInspection(null);
@@ -214,9 +243,6 @@ export default function Composer() {
       fps: clientVideoMeta.fps,
     });
     setReelInspection(result);
-    if (!result.eligible) {
-      setIsAiGenerated(false);
-    }
   }, [file, clientVideoMeta]);
 
   function clearCoverState() {
@@ -368,6 +394,12 @@ export default function Composer() {
     setSucceeded(false);
     if (!file) {
       setStatus('Selecciona una foto o un video antes de continuar.');
+      return;
+    }
+    if (isVideo && aiPreference && reelInspection && !reelInspection.eligible) {
+      setStatus(
+        `${reelInspection.reason} Sube un vídeo compatible con Reels o desactiva manualmente el interruptor de IA para publicarlo como vídeo tradicional.`,
+      );
       return;
     }
     if (pages.length === 0) {
@@ -693,8 +725,8 @@ export default function Composer() {
               marginTop: 14,
               padding: 14,
               borderRadius: 12,
-              border: isAiGenerated ? '1px solid #6366f1' : '1px solid var(--border, #e2e8f0)',
-              background: isAiGenerated ? 'rgba(99, 102, 241, 0.08)' : 'var(--panel-2, #f8fafc)',
+              border: aiPreference ? '1px solid #6366f1' : '1px solid var(--border, #e2e8f0)',
+              background: aiPreference ? 'rgba(99, 102, 241, 0.08)' : 'var(--panel-2, #f8fafc)',
             }}
           >
             <div
@@ -724,12 +756,9 @@ export default function Composer() {
               <button
                 type="button"
                 role="switch"
-                aria-checked={isAiGenerated}
+                aria-checked={aiPreference}
                 aria-label="Contenido generado con inteligencia artificial"
-                disabled={
-                  !file || !isVideo || (reelInspection !== null && !reelInspection.eligible)
-                }
-                onClick={() => setIsAiGenerated((current) => !current)}
+                onClick={toggleAiPreference}
                 style={{
                   width: 44,
                   height: 24,
@@ -737,18 +766,11 @@ export default function Composer() {
                   border: 'none',
                   padding: 2,
                   flexShrink: 0,
-                  cursor:
-                    !file || !isVideo || (reelInspection !== null && !reelInspection.eligible)
-                      ? 'not-allowed'
-                      : 'pointer',
-                  opacity:
-                    !file || !isVideo || (reelInspection !== null && !reelInspection.eligible)
-                      ? 0.5
-                      : 1,
-                  background: isAiGenerated ? '#4f46e5' : '#94a3b8',
+                  cursor: 'pointer',
+                  background: aiPreference ? '#4f46e5' : '#94a3b8',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: isAiGenerated ? 'flex-end' : 'flex-start',
+                  justifyContent: aiPreference ? 'flex-end' : 'flex-start',
                   transition: 'background 0.15s ease',
                 }}
               >
@@ -764,10 +786,17 @@ export default function Composer() {
               </button>
             </div>
 
+            {!file && aiPreference && (
+              <p style={{ fontSize: 11.5, color: '#4338ca', margin: '8px 0 0', lineHeight: 1.4 }}>
+                Interruptor activo de forma permanente: los vídeos compatibles se publicarán como
+                Reel con declaración de IA hasta que lo desactives manualmente.
+              </p>
+            )}
+
             {file && !isVideo && (
               <p style={{ fontSize: 11.5, color: '#b45309', margin: '8px 0 0', lineHeight: 1.4 }}>
                 La declaración de IA mediante esta función está disponible para publicaciones
-                compatibles de vídeo/Reels.
+                compatibles de vídeo/Reels. Tu preferencia permanece guardada para próximos vídeos.
               </p>
             )}
 
@@ -778,6 +807,9 @@ export default function Composer() {
               reelInspection.reason && (
                 <p style={{ fontSize: 11.5, color: '#dc2626', margin: '8px 0 0', lineHeight: 1.4 }}>
                   {reelInspection.reason}
+                  {aiPreference
+                    ? ' Desactiva el interruptor manualmente si deseas publicarlo como vídeo tradicional.'
+                    : ''}
                 </p>
               )}
 
