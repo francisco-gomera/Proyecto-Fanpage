@@ -216,3 +216,138 @@ describe('MetaGraphClient analytics methods', () => {
     });
   });
 });
+
+describe('MetaGraphClient comments methods', () => {
+  beforeEach(() => {
+    process.env.META_GRAPH_API_VERSION = 'v99.0';
+    process.env.META_APP_SECRET = 'test-secret';
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('lista published_posts con conteo de comentarios y cursor', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'page_post_1',
+              message: 'Publicación reciente',
+              created_time: '2026-12-10T12:00:00Z',
+              full_picture: 'https://cdn.example/img.jpg',
+              permalink_url: 'https://www.facebook.com/page/posts/1',
+              comments: { summary: { total_count: 5 } },
+            },
+          ],
+          paging: { cursors: { after: 'cur_posts_2' }, next: 'https://graph.facebook.com/next' },
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await new MetaGraphClient().listPagePublishedPosts({
+      pageId: 'fb_page_1',
+      pageToken: 'page_tok',
+    });
+
+    expect(res).toEqual({
+      data: [
+        {
+          id: 'page_post_1',
+          message: 'Publicación reciente',
+          createdTime: '2026-12-10T12:00:00Z',
+          fullPicture: 'https://cdn.example/img.jpg',
+          permalinkUrl: 'https://www.facebook.com/page/posts/1',
+          commentCount: 5,
+        },
+      ],
+      nextCursor: 'cur_posts_2',
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('fb_page_1/published_posts');
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('appsecret_proof=');
+  });
+
+  it('lista comentarios de una publicacion con order=reverse_chronological y cursor', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'c_1',
+              message: 'Excelente contenido',
+              from: {
+                id: 'u_1',
+                name: 'Ana',
+                picture: { data: { url: 'https://pic.example/ana.jpg' } },
+              },
+              created_time: '2026-12-14T10:00:00Z',
+              like_count: 3,
+              comment_count: 1,
+              is_hidden: false,
+            },
+          ],
+          paging: { cursors: { after: 'cur_c_2' }, next: 'https://graph.facebook.com/next' },
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await new MetaGraphClient().listPostComments({
+      postId: 'page_post_1',
+      pageToken: 'page_tok',
+      after: 'cur_c_1',
+    });
+
+    expect(res).toEqual({
+      data: [
+        {
+          id: 'c_1',
+          message: 'Excelente contenido',
+          createdTime: '2026-12-14T10:00:00Z',
+          likeCount: 3,
+          commentCount: 1,
+          isHidden: false,
+          author: {
+            id: 'u_1',
+            name: 'Ana',
+            pictureUrl: 'https://pic.example/ana.jpg',
+          },
+        },
+      ],
+      nextCursor: 'cur_c_2',
+    });
+    const url = String(fetchMock.mock.calls[0]?.[0]);
+    expect(url).toContain('order=reverse_chronological');
+    expect(url).toContain('after=cur_c_1');
+  });
+
+  it('responde a un comentario sin reintentar escrituras ante fallo transitorio', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'reply_1' }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { code: 4, is_transient: true } }), { status: 429 }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new MetaGraphClient();
+    const ok = await client.replyToComment({
+      commentId: 'c_1',
+      pageToken: 'page_tok',
+      message: 'Gracias por comentar',
+    });
+    expect(ok).toEqual({ commentId: 'reply_1' });
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe('POST');
+
+    await expect(
+      client.replyToComment({
+        commentId: 'c_1',
+        pageToken: 'page_tok',
+        message: 'Otro intento',
+      }),
+    ).rejects.toMatchObject({ category: 'RATE_LIMIT' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});

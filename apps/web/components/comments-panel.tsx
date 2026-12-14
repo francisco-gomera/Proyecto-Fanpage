@@ -21,6 +21,26 @@ export type CommentsPanelProps = {
   pageName?: string;
 };
 
+export type CommentsPanelViewProps = {
+  pageName?: string;
+  comments: FacebookCommentDto[];
+  nextCursor: string | null;
+  loading: boolean;
+  loadingMore: boolean;
+  error: string | null;
+  needsReconnect: boolean;
+  replyDrafts: Record<string, string>;
+  sendingReplyId: string | null;
+  moderatingId: string | null;
+  actionFeedback: { type: 'success' | 'error'; message: string } | null;
+  onRefresh: () => void;
+  onLoadMore: (cursor: string) => void;
+  onDraftChange: (commentId: string, value: string) => void;
+  onReplySubmit: (commentId: string) => void;
+  onToggleHidden: (comment: FacebookCommentDto) => void;
+  onDelete: (commentId: string) => void;
+};
+
 export function formatRelativeDate(iso: string): string {
   const timestamp = new Date(iso).getTime();
   if (Number.isNaN(timestamp)) return 'Fecha desconocida';
@@ -39,164 +59,70 @@ export function formatRelativeDate(iso: string): string {
   });
 }
 
-export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) {
-  const [comments, setComments] = useState<FacebookCommentDto[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [needsReconnect, setNeedsReconnect] = useState(false);
+export async function submitCommentReply(params: {
+  pageId: string;
+  commentId: string;
+  rawMessage: string;
+  pageName?: string;
+  apiClient?: typeof api;
+  reload: () => Promise<void>;
+}): Promise<
+  { ok: true; message: string } | { ok: false; message: string; needsReconnect: boolean }
+> {
+  const trimmed = params.rawMessage.trim();
+  if (!trimmed) {
+    return { ok: false, message: 'Escribe una respuesta antes de enviar.', needsReconnect: false };
+  }
+  if (trimmed.length > 2000) {
+    return {
+      ok: false,
+      message: 'La respuesta no puede superar los 2000 caracteres.',
+      needsReconnect: false,
+    };
+  }
 
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
-  const [sendingReplyId, setSendingReplyId] = useState<string | null>(null);
-  const [moderatingId, setModeratingId] = useState<string | null>(null);
-  const [actionFeedback, setActionFeedback] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
-
-  const loadComments = useCallback(
-    async (cursor?: string) => {
-      if (!pageId || !postId) return;
-      if (cursor) {
-        setLoadingMore(true);
-      } else {
-        setLoading(true);
-        setError(null);
-        setNeedsReconnect(false);
-      }
-
-      try {
-        const params = new URLSearchParams({ pageId, postId });
-        if (cursor) params.set('after', cursor);
-
-        const res = await api<PostCommentsPageDto>(`/comments?${params.toString()}`);
-        setComments((prev) => (cursor ? [...prev, ...res.data] : res.data));
-        setNextCursor(res.nextCursor);
-        setError(null);
-        setNeedsReconnect(false);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'No se pudieron cargar los comentarios.');
-        setNeedsReconnect(isAuthOrPermissionApiError(err));
-      } finally {
-        setLoading(false);
-        setLoadingMore(false);
-      }
-    },
-    [pageId, postId],
-  );
-
-  useEffect(() => {
-    setComments([]);
-    setNextCursor(null);
-    setActionFeedback(null);
-    void loadComments();
-  }, [loadComments]);
-
-  async function handleReply(commentId: string) {
-    if (sendingReplyId) return;
-    const raw = replyDrafts[commentId] ?? '';
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      setActionFeedback({ type: 'error', message: 'Escribe una respuesta antes de enviar.' });
-      return;
-    }
-    if (trimmed.length > 2000) {
-      setActionFeedback({
-        type: 'error',
-        message: 'La respuesta no puede superar los 2000 caracteres.',
-      });
-      return;
-    }
-
-    setSendingReplyId(commentId);
-    setActionFeedback(null);
-
-    try {
-      await api<{ commentId: string }>(`/comments/${encodeURIComponent(commentId)}/replies`, {
+  const client = params.apiClient ?? api;
+  try {
+    await client<{ commentId: string }>(
+      `/comments/${encodeURIComponent(params.commentId)}/replies`,
+      {
         method: 'POST',
-        body: JSON.stringify({ pageId, message: trimmed }),
-      });
-
-      setReplyDrafts((prev) => ({ ...prev, [commentId]: '' }));
-      setActionFeedback({
-        type: 'success',
-        message: `Respuesta publicada como ${pageName || 'la Page'}.`,
-      });
-      await loadComments();
-    } catch (err) {
-      setActionFeedback({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'No se pudo enviar la respuesta.',
-      });
-      if (isAuthOrPermissionApiError(err)) {
-        setNeedsReconnect(true);
-      }
-    } finally {
-      setSendingReplyId(null);
-    }
+        body: JSON.stringify({ pageId: params.pageId, message: trimmed }),
+      },
+    );
+    await params.reload();
+    return {
+      ok: true,
+      message: `Respuesta publicada como ${params.pageName || 'la Page'}.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'No se pudo enviar la respuesta.',
+      needsReconnect: isAuthOrPermissionApiError(err),
+    };
   }
+}
 
-  async function handleToggleHidden(comment: FacebookCommentDto) {
-    if (moderatingId) return;
-    setModeratingId(comment.id);
-    setActionFeedback(null);
-
-    try {
-      await api(`/comments/${encodeURIComponent(comment.id)}/hidden`, {
-        method: 'POST',
-        body: JSON.stringify({ pageId, isHidden: !comment.isHidden }),
-      });
-      setComments((prev) =>
-        prev.map((c) => (c.id === comment.id ? { ...c, isHidden: !comment.isHidden } : c)),
-      );
-      setActionFeedback({
-        type: 'success',
-        message: !comment.isHidden ? 'Comentario ocultado.' : 'Comentario visible nuevamente.',
-      });
-    } catch (err) {
-      setActionFeedback({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'No se pudo actualizar la visibilidad.',
-      });
-      if (isAuthOrPermissionApiError(err)) {
-        setNeedsReconnect(true);
-      }
-    } finally {
-      setModeratingId(null);
-    }
-  }
-
-  async function handleDelete(commentId: string) {
-    if (moderatingId) return;
-    if (
-      typeof window !== 'undefined' &&
-      !window.confirm('¿Eliminar este comentario de Facebook?')
-    ) {
-      return;
-    }
-    setModeratingId(commentId);
-    setActionFeedback(null);
-
-    try {
-      await api(`/comments/${encodeURIComponent(commentId)}?pageId=${encodeURIComponent(pageId)}`, {
-        method: 'DELETE',
-      });
-      setComments((prev) => prev.filter((c) => c.id !== commentId));
-      setActionFeedback({ type: 'success', message: 'Comentario eliminado.' });
-    } catch (err) {
-      setActionFeedback({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'No se pudo eliminar el comentario.',
-      });
-      if (isAuthOrPermissionApiError(err)) {
-        setNeedsReconnect(true);
-      }
-    } finally {
-      setModeratingId(null);
-    }
-  }
-
+export function CommentsPanelView({
+  pageName,
+  comments,
+  nextCursor,
+  loading,
+  loadingMore,
+  error,
+  needsReconnect,
+  replyDrafts,
+  sendingReplyId,
+  moderatingId,
+  actionFeedback,
+  onRefresh,
+  onLoadMore,
+  onDraftChange,
+  onReplySubmit,
+  onToggleHidden,
+  onDelete,
+}: CommentsPanelViewProps) {
   return (
     <div>
       <div
@@ -219,7 +145,7 @@ export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) 
           type="button"
           className="btn secondary"
           disabled={loading || loadingMore}
-          onClick={() => loadComments()}
+          onClick={onRefresh}
           style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px' }}
         >
           <RefreshCw size={14} />
@@ -286,7 +212,7 @@ export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) 
           <button
             type="button"
             className="btn secondary"
-            onClick={() => loadComments()}
+            onClick={onRefresh}
             style={{ padding: '6px 12px' }}
           >
             Reintentar
@@ -397,7 +323,7 @@ export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) 
                       className="btn secondary"
                       title={comment.isHidden ? 'Mostrar comentario' : 'Ocultar comentario'}
                       disabled={isModerating}
-                      onClick={() => handleToggleHidden(comment)}
+                      onClick={() => onToggleHidden(comment)}
                       style={{ padding: '4px 8px', fontSize: '0.75rem' }}
                     >
                       {comment.isHidden ? <Eye size={13} /> : <EyeOff size={13} />}
@@ -407,7 +333,7 @@ export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) 
                       className="btn secondary"
                       title="Eliminar comentario"
                       disabled={isModerating}
-                      onClick={() => handleDelete(comment.id)}
+                      onClick={() => onDelete(comment.id)}
                       style={{ padding: '4px 8px', fontSize: '0.75rem', color: '#dc2626' }}
                     >
                       <Trash2 size={13} />
@@ -449,7 +375,7 @@ export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) 
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void handleReply(comment.id);
+                    onReplySubmit(comment.id);
                   }}
                   style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
                 >
@@ -459,9 +385,7 @@ export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) 
                     value={draft}
                     disabled={isSending}
                     placeholder={`Escribe una respuesta para ${comment.author.name}…`}
-                    onChange={(event) =>
-                      setReplyDrafts((prev) => ({ ...prev, [comment.id]: event.target.value }))
-                    }
+                    onChange={(event) => onDraftChange(comment.id, event.target.value)}
                     style={{
                       width: '100%',
                       padding: '8px 10px',
@@ -509,7 +433,7 @@ export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) 
                 type="button"
                 className="btn secondary"
                 disabled={loadingMore}
-                onClick={() => loadComments(nextCursor)}
+                onClick={() => onLoadMore(nextCursor)}
               >
                 {loadingMore ? 'Cargando más…' : 'Cargar más'}
               </button>
@@ -518,5 +442,169 @@ export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) 
         </div>
       )}
     </div>
+  );
+}
+
+export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) {
+  const [comments, setComments] = useState<FacebookCommentDto[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [needsReconnect, setNeedsReconnect] = useState(false);
+
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [sendingReplyId, setSendingReplyId] = useState<string | null>(null);
+  const [moderatingId, setModeratingId] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const loadComments = useCallback(
+    async (cursor?: string) => {
+      if (!pageId || !postId) return;
+      if (cursor) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+        setError(null);
+        setNeedsReconnect(false);
+      }
+
+      try {
+        const params = new URLSearchParams({ pageId, postId });
+        if (cursor) params.set('after', cursor);
+
+        const res = await api<PostCommentsPageDto>(`/comments?${params.toString()}`);
+        setComments((prev) => (cursor ? [...prev, ...res.data] : res.data));
+        setNextCursor(res.nextCursor);
+        setError(null);
+        setNeedsReconnect(false);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'No se pudieron cargar los comentarios.');
+        setNeedsReconnect(isAuthOrPermissionApiError(err));
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [pageId, postId],
+  );
+
+  useEffect(() => {
+    setComments([]);
+    setNextCursor(null);
+    setActionFeedback(null);
+    void loadComments();
+  }, [loadComments]);
+
+  async function handleReply(commentId: string) {
+    if (sendingReplyId) return;
+    setSendingReplyId(commentId);
+    setActionFeedback(null);
+
+    const outcome = await submitCommentReply({
+      pageId,
+      commentId,
+      rawMessage: replyDrafts[commentId] ?? '',
+      pageName,
+      reload: () => loadComments(),
+    });
+
+    if (outcome.ok) {
+      setReplyDrafts((prev) => ({ ...prev, [commentId]: '' }));
+      setActionFeedback({ type: 'success', message: outcome.message });
+    } else {
+      setActionFeedback({ type: 'error', message: outcome.message });
+      if (outcome.needsReconnect) {
+        setNeedsReconnect(true);
+      }
+    }
+    setSendingReplyId(null);
+  }
+
+  async function handleToggleHidden(comment: FacebookCommentDto) {
+    if (moderatingId) return;
+    setModeratingId(comment.id);
+    setActionFeedback(null);
+
+    try {
+      await api(`/comments/${encodeURIComponent(comment.id)}/hidden`, {
+        method: 'POST',
+        body: JSON.stringify({ pageId, isHidden: !comment.isHidden }),
+      });
+      setComments((prev) =>
+        prev.map((c) => (c.id === comment.id ? { ...c, isHidden: !comment.isHidden } : c)),
+      );
+      setActionFeedback({
+        type: 'success',
+        message: !comment.isHidden ? 'Comentario ocultado.' : 'Comentario visible nuevamente.',
+      });
+    } catch (err) {
+      setActionFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'No se pudo actualizar la visibilidad.',
+      });
+      if (isAuthOrPermissionApiError(err)) {
+        setNeedsReconnect(true);
+      }
+    } finally {
+      setModeratingId(null);
+    }
+  }
+
+  async function handleDelete(commentId: string) {
+    if (moderatingId) return;
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm('¿Eliminar este comentario de Facebook?')
+    ) {
+      return;
+    }
+    setModeratingId(commentId);
+    setActionFeedback(null);
+
+    try {
+      await api(`/comments/${encodeURIComponent(commentId)}?pageId=${encodeURIComponent(pageId)}`, {
+        method: 'DELETE',
+      });
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      setActionFeedback({ type: 'success', message: 'Comentario eliminado.' });
+    } catch (err) {
+      setActionFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'No se pudo eliminar el comentario.',
+      });
+      if (isAuthOrPermissionApiError(err)) {
+        setNeedsReconnect(true);
+      }
+    } finally {
+      setModeratingId(null);
+    }
+  }
+
+  return (
+    <CommentsPanelView
+      pageName={pageName}
+      comments={comments}
+      nextCursor={nextCursor}
+      loading={loading}
+      loadingMore={loadingMore}
+      error={error}
+      needsReconnect={needsReconnect}
+      replyDrafts={replyDrafts}
+      sendingReplyId={sendingReplyId}
+      moderatingId={moderatingId}
+      actionFeedback={actionFeedback}
+      onRefresh={() => void loadComments()}
+      onLoadMore={(cursor) => void loadComments(cursor)}
+      onDraftChange={(commentId, value) =>
+        setReplyDrafts((prev) => ({ ...prev, [commentId]: value }))
+      }
+      onReplySubmit={(commentId) => void handleReply(commentId)}
+      onToggleHidden={(comment) => void handleToggleHidden(comment)}
+      onDelete={(commentId) => void handleDelete(commentId)}
+    />
   );
 }
