@@ -30,7 +30,15 @@ import {
 } from '@fanpage/database';
 import { Queue, type Job } from 'bullmq';
 import type { PublishMediaJobV1 } from '@fanpage/contracts';
-import { outboxKeys, nextMetaCheckDelayMs, normalizeFacebookPermalink } from '@fanpage/contracts';
+import {
+  outboxKeys,
+  nextMetaCheckDelayMs,
+  normalizeFacebookPermalink,
+  validateReelVideoMetadata,
+  REEL_DAILY_QUOTA,
+  REEL_QUOTA_WINDOW_MS,
+} from '@fanpage/contracts';
+import { isAiReelsEnabled } from '@fanpage/config';
 import { TokenVault } from '@fanpage/security';
 import {
   MetaFacebookPublisher,
@@ -50,8 +58,28 @@ export class Processors {
     private vault = new TokenVault(),
   ) {}
 
-  private async persistFacebookPermalink(postId: string, objectId: string, token: string) {
+  private async persistFacebookPermalink(
+    postId: string,
+    objectId: string,
+    token: string,
+    isAiGenerated = false,
+  ) {
     try {
+      if (isAiGenerated && typeof this.publisher.getReelIdentifiers === 'function') {
+        const identifiers = await this.publisher.getReelIdentifiers({ videoId: objectId, token });
+        const normalized = normalizeFacebookPermalink(identifiers.permalink);
+        const data: { facebookPermalink?: string; facebookPostId?: string } = {};
+        if (normalized) data.facebookPermalink = normalized;
+        if (identifiers.postId) data.facebookPostId = identifiers.postId;
+        if (Object.keys(data).length > 0) {
+          await this.db.scheduledPost.updateMany({
+            where: { id: postId },
+            data,
+          });
+        }
+        return;
+      }
+
       const permalink = await this.publisher.getPermalink({ objectId, token });
       const normalized = normalizeFacebookPermalink(permalink);
       if (!normalized) return;
@@ -183,6 +211,135 @@ export class Processors {
       return;
     }
 
+    const isAiGenerated = Boolean((post as any).isAiGenerated);
+    const persistedVideoId = ((post as any).metaUploadVideoId as string | null | undefined) ?? null;
+    const persistedUploadPhase =
+      ((post as any).metaUploadPhase as string | null | undefined) ?? null;
+
+    // GATING DEFENSE 3: AI Reels feature flag, media compatibility, and 24h quota deferral
+    if (isAiGenerated) {
+      if (!isAiReelsEnabled()) {
+        await this.db.scheduledPost.updateMany({
+          where: {
+            id: post.id,
+            revision: post.revision,
+            facebookObjectId: null,
+            status: { in: ['SCHEDULED', 'QUEUED', 'WAITING_MEDIA', 'PUBLISH_FAILED'] },
+          },
+          data: {
+            status: 'PUBLISH_FAILED',
+            lastErrorCode: 'AI_REELS_DISABLED',
+            lastErrorMessage: 'La publicación de Reels con declaración de IA está desactivada.',
+          },
+        });
+        return;
+      }
+
+      if (post.mediaAsset) {
+        const validation = validateReelVideoMetadata({
+          type: post.mediaAsset.type,
+          width: (post.mediaAsset as any).width ?? null,
+          height: (post.mediaAsset as any).height ?? null,
+          durationMs: (post.mediaAsset as any).durationMs ?? null,
+          fps: (post.mediaAsset as any).fps ?? null,
+        });
+        if (!validation.valid) {
+          await this.db.scheduledPost.updateMany({
+            where: {
+              id: post.id,
+              revision: post.revision,
+              facebookObjectId: null,
+              status: { in: ['SCHEDULED', 'QUEUED', 'WAITING_MEDIA', 'PUBLISH_FAILED'] },
+            },
+            data: {
+              status: 'PUBLISH_FAILED',
+              lastErrorCode: validation.code,
+              lastErrorMessage: validation.reason,
+            },
+          });
+          return;
+        }
+      }
+
+      if (!persistedVideoId && typeof this.db.scheduledPost.findMany === 'function') {
+        const windowStart = new Date(Date.now() - REEL_QUOTA_WINDOW_MS);
+        const recentReels = await this.db.scheduledPost.findMany({
+          where: {
+            facebookPageId: post.facebookPageId,
+            isAiGenerated: true,
+            id: { not: post.id },
+            status: {
+              in: [
+                'PUBLISHING',
+                'PUBLISH_UNKNOWN',
+                'PROCESSING_MEDIA',
+                'PUBLISHED',
+                'COMMENT_PENDING',
+                'COMMENT_FAILED',
+                'COMPLETED',
+              ],
+            },
+            OR: [
+              { publishedAt: { gte: windowStart } },
+              { publishedAt: null, lastProgressAt: { gte: windowStart } },
+            ],
+          },
+          select: {
+            publishedAt: true,
+            lastProgressAt: true,
+            createdAt: true,
+          },
+        });
+
+        if (recentReels.length >= REEL_DAILY_QUOTA) {
+          const timestamps = recentReels
+            .map((r) => (r.publishedAt ?? r.lastProgressAt ?? r.createdAt).getTime())
+            .sort((a, b) => a - b);
+          const oldestMs = timestamps[0] ?? Date.now();
+          const deferUntil = new Date(oldestMs + REEL_QUOTA_WINDOW_MS + 60_000);
+          const nextRevision = post.revision + 1;
+
+          await this.db.$transaction(async (tx) => {
+            const deferred = await tx.scheduledPost.updateMany({
+              where: {
+                id: post.id,
+                revision: post.revision,
+                facebookObjectId: null,
+                status: { in: ['SCHEDULED', 'QUEUED', 'PUBLISH_FAILED'] },
+              },
+              data: {
+                status: 'SCHEDULED',
+                scheduledFor: deferUntil,
+                revision: nextRevision,
+                lastErrorCode: 'REEL_QUOTA_DEFERRED',
+                lastErrorMessage: `Límite de ${REEL_DAILY_QUOTA} Reels en 24 h alcanzado para esta Page. Reprogramado automáticamente.`,
+              },
+            });
+            if (deferred.count === 1) {
+              await ensureOutboxEvent(tx, {
+                dedupeKey: outboxKeys.publish(post.id, nextRevision),
+                eventType: 'POST_PUBLISH',
+                aggregateType: 'ScheduledPost',
+                aggregateId: post.id,
+                payload: {
+                  postId: post.id,
+                  revision: nextRevision,
+                  scheduledFor: deferUntil.toISOString(),
+                },
+                scheduledFor: deferUntil,
+              });
+            }
+          });
+          log.warn('reel_quota_deferred', {
+            postId: post.id,
+            facebookPageId: post.facebookPageId,
+            deferUntil: deferUntil.toISOString(),
+          });
+          return;
+        }
+      }
+    }
+
     // Compare-and-Swap to PUBLISHING with progress timestamps
     const now = new Date();
     const locked = await this.db.scheduledPost.updateMany({
@@ -212,9 +369,9 @@ export class Processors {
       const activeStorageKey = post.mediaAsset.processedStorageKey ?? post.mediaAsset.storageKey;
       const mediaUrl = await this.storage.getUrl(activeStorageKey);
 
-      // Resolve cover photo URL (only for videos with a custom thumbnail)
+      // Resolve cover photo URL (only for traditional videos with a custom thumbnail)
       let thumbUrl: string | undefined;
-      if (post.mediaAsset.type === 'VIDEO' && post.coverPhotoAsset) {
+      if (post.mediaAsset.type === 'VIDEO' && !isAiGenerated && post.coverPhotoAsset) {
         const coverKey =
           post.coverPhotoAsset.processedStorageKey ?? post.coverPhotoAsset.storageKey;
         try {
@@ -222,6 +379,19 @@ export class Processors {
         } catch {
           log.warn('cover_photo_url_failed', { postId: post.id });
         }
+      }
+
+      // Incomplete session recovery: if FINISH was already attempted before interruption,
+      // do not re-run FINISH blindly; transition to PUBLISH_UNKNOWN for reconciliation.
+      if (isAiGenerated && persistedVideoId && persistedUploadPhase === 'FINISH') {
+        await this.handleAmbiguousPublish(
+          post.id,
+          a.id,
+          new Error(
+            'Sesión de carga de Reel interrumpida en fase FINISH; requiere reconciliación.',
+          ),
+        );
+        return;
       }
 
       const result: PublishedObject =
@@ -232,13 +402,44 @@ export class Processors {
               mediaUrl,
               message: post.message,
             })
-          : await this.publisher.publishVideo({
-              pageId: post.facebookPage.facebookPageId,
-              token,
-              mediaUrl,
-              message: post.message,
-              thumbUrl,
-            });
+          : isAiGenerated
+            ? await this.publisher.publishReel({
+                pageId: post.facebookPage.facebookPageId,
+                token,
+                mediaUrl,
+                message: post.message,
+                isAiGenerated: true,
+                existingUploadVideoId: persistedVideoId,
+                existingUploadPhase: persistedUploadPhase,
+                openMediaStream:
+                  typeof (this.storage as any).getStream === 'function'
+                    ? (offset) => (this.storage as any).getStream(activeStorageKey, offset)
+                    : undefined,
+                onUploadSessionStarted: async ({ videoId, phase }) => {
+                  await this.db.scheduledPost.updateMany({
+                    where: { id: post.id },
+                    data: {
+                      metaUploadVideoId: videoId,
+                      metaUploadPhase: phase,
+                    } as any,
+                  });
+                },
+                onUploadPhaseReached: async (phase) => {
+                  await this.db.scheduledPost.updateMany({
+                    where: { id: post.id },
+                    data: {
+                      metaUploadPhase: phase,
+                    } as any,
+                  });
+                },
+              })
+            : await this.publisher.publishVideo({
+                pageId: post.facebookPage.facebookPageId,
+                token,
+                mediaUrl,
+                message: post.message,
+                thumbUrl,
+              });
 
       if (result.processingRequired) {
         const checkScheduledFor = new Date(Date.now() + 15000);
@@ -310,7 +511,7 @@ export class Processors {
         ]);
 
         const permalinkObjectId = result.postId ?? result.objectId;
-        await this.persistFacebookPermalink(post.id, permalinkObjectId, token);
+        await this.persistFacebookPermalink(post.id, permalinkObjectId, token, isAiGenerated);
         await this.afterPublished(post.id, post.revision, post.firstComment);
       }
     } catch (error) {
@@ -384,6 +585,8 @@ export class Processors {
         type: post.mediaAsset.type,
         message: post.message,
         attemptStartedAt,
+        isAiGenerated: Boolean((post as any).isAiGenerated),
+        persistedVideoId: ((post as any).metaUploadVideoId as string | null | undefined) ?? null,
       });
 
       if (reconciled && 'ambiguous' in reconciled && reconciled.ambiguous) {
@@ -413,7 +616,12 @@ export class Processors {
       if (reconciled && 'objectId' in reconciled) {
         const now = new Date();
         const permalinkObjectId = reconciled.postId ?? reconciled.objectId;
-        await this.persistFacebookPermalink(post.id, permalinkObjectId, token);
+        await this.persistFacebookPermalink(
+          post.id,
+          permalinkObjectId,
+          token,
+          Boolean((post as any).isAiGenerated),
+        );
 
         if (reconciled.processingRequired) {
           const checkScheduledFor = new Date(Date.now() + 15000);
@@ -638,6 +846,7 @@ export class Processors {
         post.id,
         post.facebookPostId ?? post.facebookObjectId,
         token,
+        Boolean((post as any).isAiGenerated),
       );
       await this.afterPublished(post.id, post.revision, post.firstComment);
     } catch (error) {
@@ -671,17 +880,40 @@ export class Processors {
         authTag: post.facebookPage.pageTokenAuthTag,
         keyVersion: post.facebookPage.encryptionKeyVersion,
       });
-      const c = await this.publisher.publishPageComment({
-        objectId: post.facebookObjectId,
-        token,
-        message: post.firstComment,
-      });
+      let c: { commentId: string };
+      try {
+        c = await this.publisher.publishPageComment({
+          objectId: post.facebookObjectId,
+          token,
+          message: post.firstComment,
+        });
+      } catch (commentErr) {
+        const canFallbackToPostId =
+          Boolean((post as any).isAiGenerated) &&
+          Boolean(post.facebookPostId) &&
+          post.facebookPostId !== post.facebookObjectId &&
+          !(
+            commentErr &&
+            typeof commentErr === 'object' &&
+            'category' in commentErr &&
+            (commentErr as any).category === 'AMBIGUOUS_WRITE'
+          );
+        if (!canFallbackToPostId) {
+          throw commentErr;
+        }
+        c = await this.publisher.publishPageComment({
+          objectId: post.facebookPostId!,
+          token,
+          message: post.firstComment,
+        });
+      }
 
       if (!post.facebookPermalink) {
         await this.persistFacebookPermalink(
           post.id,
           post.facebookPostId ?? post.facebookObjectId,
           token,
+          Boolean((post as any).isAiGenerated),
         );
       }
 

@@ -5,6 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AppShell } from '../../../components/app-shell';
 import { api, uploadDirect } from '../../../lib/api';
+import {
+  evaluateClientReelCompatibility,
+  inspectFileFps,
+  type ClientReelInspection,
+} from '../../../lib/reel-validation';
 import { supportedTimeZones, timeZoneLabel, zonedDateTimeToUtc } from '../../../lib/timezones';
 
 type PublishAction = 'now' | 'schedule';
@@ -46,6 +51,19 @@ export default function Composer() {
   const [status, setStatus] = useState('');
   const [succeeded, setSucceeded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [isAiGenerated, setIsAiGenerated] = useState(false);
+  const [reelInspection, setReelInspection] = useState<ClientReelInspection | null>(null);
+  const [clientVideoMeta, setClientVideoMeta] = useState<{
+    width: number | null;
+    height: number | null;
+    durationSec: number | null;
+    fps: number | null;
+  } | null>(null);
+  const [reelsQuota, setReelsQuota] = useState<{
+    limit: number;
+    aiReelsEnabled: boolean;
+    pages: Array<{ id: string; name: string; used: number; remaining: number }>;
+  } | null>(null);
 
   // ── Cover photo state ──────────────────────────────────────────────────────
   const [coverMode, setCoverMode] = useState<CoverMode>('none');
@@ -150,15 +168,56 @@ export default function Composer() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [publishAction, busy]);
 
-  // ── Reset cover when file changes ─────────────────────────────────────────
+  // ── Reset cover & AI Reel state when file changes ────────────────────────
   function choose(nextFile: File | null) {
     setFile(nextFile);
     setProgress(0);
     if (preview) URL.revokeObjectURL(preview);
     setPreview(nextFile ? URL.createObjectURL(nextFile) : '');
+    setIsAiGenerated(false);
+    setClientVideoMeta(null);
+    if (!nextFile) {
+      setReelInspection(null);
+    } else if (!nextFile.type.startsWith('video/')) {
+      setReelInspection(
+        evaluateClientReelCompatibility({
+          isVideo: false,
+          width: null,
+          height: null,
+          durationSec: null,
+          fps: null,
+        }),
+      );
+    } else {
+      setReelInspection(null);
+      void inspectFileFps(nextFile).then((fps) => {
+        setClientVideoMeta((prev) => ({
+          width: prev?.width ?? null,
+          height: prev?.height ?? null,
+          durationSec: prev?.durationSec ?? null,
+          fps,
+        }));
+      });
+    }
     // reset cover photo
     clearCoverState();
   }
+
+  useEffect(() => {
+    if (!file || !file.type.startsWith('video/') || !clientVideoMeta) return;
+    if (!clientVideoMeta.width || !clientVideoMeta.height || !clientVideoMeta.durationSec) return;
+    const result = evaluateClientReelCompatibility({
+      isVideo: true,
+      width: clientVideoMeta.width,
+      height: clientVideoMeta.height,
+      durationSec: clientVideoMeta.durationSec,
+      fps: clientVideoMeta.fps,
+    });
+    setReelInspection(result);
+    if (!result.eligible) {
+      setIsAiGenerated(false);
+    }
+  }, [file, clientVideoMeta]);
 
   function clearCoverState() {
     setCoverMode('none');
@@ -259,9 +318,15 @@ export default function Composer() {
 
   // ── Cover: capture frame from video in 9:16 ──────────────────────────────
   const onVideoLoaded = useCallback(() => {
-    const vid = hiddenVideoRef.current;
+    const vid = hiddenVideoRef.current ?? videoRef.current;
     if (vid && vid.duration && isFinite(vid.duration)) {
       setVideoDuration(vid.duration);
+      setClientVideoMeta((prev) => ({
+        width: vid.videoWidth || prev?.width || null,
+        height: vid.videoHeight || prev?.height || null,
+        durationSec: vid.duration,
+        fps: prev?.fps ?? null,
+      }));
     }
   }, []);
 
@@ -332,6 +397,21 @@ export default function Composer() {
     }
     setStatus('');
     setPublishAction(action);
+
+    if (isAiGenerated) {
+      const targetIso =
+        action === 'schedule' && date ? zonedDateTimeToUtc(date, timezone) : undefined;
+      const query = targetIso ? `?scheduledFor=${encodeURIComponent(targetIso)}` : '';
+      void api<{
+        limit: number;
+        aiReelsEnabled: boolean;
+        pages: Array<{ id: string; name: string; used: number; remaining: number }>;
+      }>(`/posts/reels-quota${query}`)
+        .then((q) => setReelsQuota(q))
+        .catch(() => setReelsQuota(null));
+    } else {
+      setReelsQuota(null);
+    }
   }
 
   function togglePage(pageId: string) {
@@ -409,9 +489,9 @@ export default function Composer() {
         }
       }
 
-      // Upload cover photo if provided (only for videos)
+      // Upload cover photo if provided (only for traditional videos without AI Reel override)
       let coverPhotoAssetId: string | null = null;
-      if (isVideo && coverMode !== 'none' && effectiveCoverPreview) {
+      if (isVideo && !isAiGenerated && coverMode !== 'none' && effectiveCoverPreview) {
         setStatus('Subiendo imagen de portada…');
         coverPhotoAssetId = await uploadCoverAsset();
       }
@@ -431,6 +511,7 @@ export default function Composer() {
           facebookPageIds: selectedPageIds,
           mediaAssetId: presign.media.id,
           coverPhotoAssetId,
+          isAiGenerated,
           message,
           firstComment: comment,
           scheduledFor: publishNow ? null : zonedDateTimeToUtc(date, timezone),
@@ -597,8 +678,125 @@ export default function Composer() {
             <img className="preview" src={preview} alt="Vista previa del contenido" />
           )}
           {preview && file?.type.startsWith('video/') && (
-            <video ref={videoRef} className="preview" src={preview} controls />
+            <video
+              ref={videoRef}
+              className="preview"
+              src={preview}
+              controls
+              onLoadedMetadata={onVideoLoaded}
+            />
           )}
+
+          {/* ─── AI Generated Reel Disclosure Section ──────────────────────── */}
+          <div
+            style={{
+              marginTop: 14,
+              padding: 14,
+              borderRadius: 12,
+              border: isAiGenerated ? '1px solid #6366f1' : '1px solid var(--border, #e2e8f0)',
+              background: isAiGenerated ? 'rgba(99, 102, 241, 0.08)' : 'var(--panel-2, #f8fafc)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>
+                  Contenido generado con inteligencia artificial
+                </div>
+                <p
+                  style={{
+                    fontSize: 11.5,
+                    color: 'var(--muted)',
+                    margin: '4px 0 0',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  Activa esta opción para declarar ante Facebook que el vídeo ha sido creado con
+                  inteligencia artificial.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isAiGenerated}
+                aria-label="Contenido generado con inteligencia artificial"
+                disabled={
+                  !file || !isVideo || (reelInspection !== null && !reelInspection.eligible)
+                }
+                onClick={() => setIsAiGenerated((current) => !current)}
+                style={{
+                  width: 44,
+                  height: 24,
+                  borderRadius: 999,
+                  border: 'none',
+                  padding: 2,
+                  flexShrink: 0,
+                  cursor:
+                    !file || !isVideo || (reelInspection !== null && !reelInspection.eligible)
+                      ? 'not-allowed'
+                      : 'pointer',
+                  opacity:
+                    !file || !isVideo || (reelInspection !== null && !reelInspection.eligible)
+                      ? 0.5
+                      : 1,
+                  background: isAiGenerated ? '#4f46e5' : '#94a3b8',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: isAiGenerated ? 'flex-end' : 'flex-start',
+                  transition: 'background 0.15s ease',
+                }}
+              >
+                <span
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: '50%',
+                    background: '#ffffff',
+                    display: 'block',
+                  }}
+                />
+              </button>
+            </div>
+
+            {file && !isVideo && (
+              <p style={{ fontSize: 11.5, color: '#b45309', margin: '8px 0 0', lineHeight: 1.4 }}>
+                La declaración de IA mediante esta función está disponible para publicaciones
+                compatibles de vídeo/Reels.
+              </p>
+            )}
+
+            {file &&
+              isVideo &&
+              reelInspection &&
+              !reelInspection.eligible &&
+              reelInspection.reason && (
+                <p style={{ fontSize: 11.5, color: '#dc2626', margin: '8px 0 0', lineHeight: 1.4 }}>
+                  {reelInspection.reason}
+                </p>
+              )}
+
+            {file && isVideo && isAiGenerated && (
+              <p
+                style={{
+                  fontSize: 11.5,
+                  color: '#4338ca',
+                  margin: '8px 0 0',
+                  lineHeight: 1.4,
+                  fontWeight: 600,
+                }}
+              >
+                Se utilizará la publicación de Reels de Meta con la declaración de contenido
+                generado por IA. El vídeo se publicará como Reel y aparecerá en la sección de Reels
+                de la página.
+              </p>
+            )}
+          </div>
           {(busy || progress > 0) && (
             <div
               style={{
@@ -727,6 +925,23 @@ export default function Composer() {
               <p style={{ fontSize: 11, color: '#64748b', margin: '0 0 10px', lineHeight: 1.4 }}>
                 Formato vertical 9:16 estándar para Reels y videos verticales en Facebook.
               </p>
+              {isAiGenerated && (
+                <p
+                  style={{
+                    fontSize: 11.5,
+                    color: '#b45309',
+                    background: '#fef3c7',
+                    border: '1px solid #fde68a',
+                    borderRadius: 8,
+                    padding: '6px 10px',
+                    margin: '0 0 10px',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  La portada personalizada no se aplicará cuando la declaración de IA para Reels
+                  esté activada.
+                </p>
+              )}
 
               {coverMode === 'none' && (
                 <div
@@ -1037,6 +1252,19 @@ export default function Composer() {
                 <div className="eyebrow">Destino</div>
                 <h2 id="page-dialog-title">Selecciona las Pages</h2>
                 <p className="subtitle">La publicación se enviará a cada cuenta marcada.</p>
+                {isAiGenerated && (
+                  <p
+                    style={{
+                      fontSize: 12,
+                      color: '#4338ca',
+                      margin: '6px 0 0',
+                      fontWeight: 600,
+                    }}
+                  >
+                    La declaración de contenido generado por IA se aplicará a todas las páginas
+                    seleccionadas.
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -1054,7 +1282,17 @@ export default function Composer() {
                 <button
                   type="button"
                   className="text-button"
-                  onClick={() => setSelectedPageIds(pages.map((page) => page.id))}
+                  onClick={() =>
+                    setSelectedPageIds(
+                      pages
+                        .filter((page) => {
+                          if (!isAiGenerated || !reelsQuota) return true;
+                          const q = reelsQuota.pages.find((item) => item.id === page.id);
+                          return !q || q.remaining > 0;
+                        })
+                        .map((page) => page.id),
+                    )
+                  }
                 >
                   Seleccionar todas
                 </button>
@@ -1068,25 +1306,40 @@ export default function Composer() {
               </div>
             </div>
             <div className="page-options">
-              {pages.map((page) => (
-                <label className="page-option" key={page.id}>
-                  <input
-                    type="checkbox"
-                    checked={selectedPageIds.includes(page.id)}
-                    onChange={() => togglePage(page.id)}
-                  />
-                  {page.pictureUrl ? (
-                    <img src={page.pictureUrl} alt="" />
-                  ) : (
-                    <span className="page-avatar">{page.name.slice(0, 1).toUpperCase()}</span>
-                  )}
-                  <span>
-                    <strong>{page.name}</strong>
-                    <small>Facebook Page</small>
-                  </span>
-                </label>
-              ))}
+              {pages.map((page) => {
+                const pageQuota = reelsQuota?.pages.find((q) => q.id === page.id);
+                const quotaExhausted =
+                  isAiGenerated && pageQuota ? pageQuota.remaining <= 0 : false;
+                return (
+                  <label className="page-option" key={page.id}>
+                    <input
+                      type="checkbox"
+                      disabled={quotaExhausted}
+                      checked={selectedPageIds.includes(page.id)}
+                      onChange={() => togglePage(page.id)}
+                    />
+                    {page.pictureUrl ? (
+                      <img src={page.pictureUrl} alt="" />
+                    ) : (
+                      <span className="page-avatar">{page.name.slice(0, 1).toUpperCase()}</span>
+                    )}
+                    <span>
+                      <strong>{page.name}</strong>
+                      <small>
+                        {isAiGenerated && pageQuota
+                          ? `Reels disponibles (24 h): ${pageQuota.remaining} / ${reelsQuota?.limit ?? 30}`
+                          : 'Facebook Page'}
+                      </small>
+                    </span>
+                  </label>
+                );
+              })}
             </div>
+            {isAiGenerated && reelsQuota && !reelsQuota.aiReelsEnabled && (
+              <div className="error">
+                La publicación de Reels con declaración de IA está desactivada temporalmente.
+              </div>
+            )}
             {status && !succeeded && <div className="error">{status}</div>}
             {busy && (
               <div
@@ -1173,7 +1426,11 @@ export default function Composer() {
               <button
                 type="button"
                 className="btn"
-                disabled={busy || selectedPageIds.length === 0}
+                disabled={
+                  busy ||
+                  selectedPageIds.length === 0 ||
+                  (isAiGenerated && reelsQuota !== null && !reelsQuota.aiReelsEnabled)
+                }
                 onClick={submit}
               >
                 {busy

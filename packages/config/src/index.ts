@@ -48,6 +48,14 @@ export const serverEnvSchema = z
       .string()
       .regex(/^v\d+\.\d+$/)
       .default('v26.0'),
+    META_REELS_GRAPH_API_VERSION: z
+      .string()
+      .regex(/^v\d+\.\d+$/)
+      .optional(),
+    META_AI_REELS_ENABLED: z
+      .string()
+      .optional()
+      .transform((value) => value !== 'false'),
     META_REDIRECT_URI: z.string().url().default('http://localhost:4000/v1/auth/meta/callback'),
     TOKEN_ENCRYPTION_KEY_V1: z.string().min(43),
     TOKEN_ENCRYPTION_ACTIVE_VERSION: z.coerce.number().int().positive().default(1),
@@ -192,6 +200,14 @@ export const workerEnvSchema = z
       .string()
       .regex(/^v\d+\.\d+$/)
       .default('v26.0'),
+    META_REELS_GRAPH_API_VERSION: z
+      .string()
+      .regex(/^v\d+\.\d+$/)
+      .optional(),
+    META_AI_REELS_ENABLED: z
+      .string()
+      .optional()
+      .transform((value) => value !== 'false'),
     OBJECT_STORAGE_PROVIDER: z.enum(['s3', 'r2']).default('s3'),
     OBJECT_STORAGE_ENDPOINT: z.string().url().optional(),
     OBJECT_STORAGE_REGION: z.string().default('auto'),
@@ -275,4 +291,13 @@ export function getAllowedOrigins(env: {
   return Array.from(
     new Set(list.map((url) => url.trim().replace(/\/+$/, '')).filter((url) => url.length > 0)),
   );
+}
+
+export function isAiReelsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.META_AI_REELS_ENABLED !== 'false';
+}
+
+export function getReelsGraphApiVersion(env: NodeJS.ProcessEnv = process.env): string {
+  const version = env.META_REELS_GRAPH_API_VERSION?.trim() || env.META_GRAPH_API_VERSION?.trim();
+  return version && /^v\d+\.\d+$/.test(version) ? version : 'v26.0';
 }

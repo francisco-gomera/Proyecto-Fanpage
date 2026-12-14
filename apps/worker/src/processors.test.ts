@@ -330,3 +330,258 @@ describe('Media publication gating and retry classification (Phase 5 & 10)', () 
     await expect(worker.publish(job)).rejects.toThrow('Rate limit reached');
   });
 });
+
+describe('AI Reels publishing, quota deferral, session recovery, and comments (Fase 7, 9, 10, 12)', () => {
+  it('routes IMAGE to publishPhoto, traditional VIDEO to publishVideo, and isAiGenerated VIDEO to publishReel', async () => {
+    // 1. Traditional VIDEO (isAiGenerated=false)
+    const trad = setup('QUEUED', 3, {
+      isAiGenerated: false,
+      mediaAsset: {
+        type: 'VIDEO',
+        status: 'VALIDATED',
+        storageKey: 'video.mp4',
+      },
+    });
+    (trad.publisher as any).publishVideo.mockResolvedValue({
+      objectId: 'vid_trad_1',
+      processingRequired: true,
+    });
+    (trad.publisher as any).publishReel = vi.fn();
+
+    await trad.worker.publish(trad.job);
+    expect(trad.publisher.publishVideo).toHaveBeenCalledTimes(1);
+    expect((trad.publisher as any).publishReel).not.toHaveBeenCalled();
+
+    // 2. AI Reel VIDEO (isAiGenerated=true)
+    const ai = setup('QUEUED', 3, {
+      isAiGenerated: true,
+      mediaAsset: {
+        type: 'VIDEO',
+        status: 'VALIDATED',
+        storageKey: 'reel.mp4',
+        width: 1080,
+        height: 1920,
+        durationMs: 20_000,
+        fps: 30,
+      },
+    });
+    (ai.publisher as any).publishReel = vi.fn().mockResolvedValue({
+      objectId: 'reel_1',
+      processingRequired: true,
+    });
+
+    await ai.worker.publish(ai.job);
+    expect((ai.publisher as any).publishReel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pageId: 'page_123',
+        message: 'Historia para publicar',
+        isAiGenerated: true,
+      }),
+    );
+    expect(ai.publisher.publishVideo).not.toHaveBeenCalled();
+    expect(ai.db.scheduledPost.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'p1' },
+        data: expect.objectContaining({
+          facebookObjectId: 'reel_1',
+          status: 'PROCESSING_MEDIA',
+        }),
+      }),
+    );
+  });
+
+  it('marks PUBLISH_FAILED without falling back to publishVideo when Reel media is invalid or feature flag is off', async () => {
+    const invalid = setup('QUEUED', 3, {
+      isAiGenerated: true,
+      mediaAsset: {
+        type: 'VIDEO',
+        status: 'VALIDATED',
+        storageKey: 'landscape.mp4',
+        width: 1920,
+        height: 1080,
+        durationMs: 20_000,
+        fps: 30,
+      },
+    });
+    (invalid.publisher as any).publishReel = vi.fn();
+
+    await invalid.worker.publish(invalid.job);
+    expect(invalid.publisher.publishVideo).not.toHaveBeenCalled();
+    expect((invalid.publisher as any).publishReel).not.toHaveBeenCalled();
+    expect(invalid.db.scheduledPost.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'PUBLISH_FAILED',
+          lastErrorCode: 'REEL_INVALID_ASPECT_RATIO',
+        }),
+      }),
+    );
+
+    vi.stubEnv('META_AI_REELS_ENABLED', 'false');
+    const disabled = setup('QUEUED', 3, {
+      isAiGenerated: true,
+      mediaAsset: {
+        type: 'VIDEO',
+        status: 'VALIDATED',
+        storageKey: 'reel.mp4',
+        width: 1080,
+        height: 1920,
+        durationMs: 20_000,
+        fps: 30,
+      },
+    });
+    (disabled.publisher as any).publishReel = vi.fn();
+    await disabled.worker.publish(disabled.job);
+    expect(disabled.publisher.publishVideo).not.toHaveBeenCalled();
+    expect(disabled.db.scheduledPost.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'PUBLISH_FAILED',
+          lastErrorCode: 'AI_REELS_DISABLED',
+        }),
+      }),
+    );
+    vi.unstubAllEnvs();
+  });
+
+  it('defers publication to SCHEDULED when 30 Reels 24h quota is exhausted in worker', async () => {
+    const setupObj = setup('QUEUED', 3, {
+      isAiGenerated: true,
+      mediaAsset: {
+        type: 'VIDEO',
+        status: 'VALIDATED',
+        storageKey: 'reel.mp4',
+        width: 1080,
+        height: 1920,
+        durationMs: 20_000,
+        fps: 30,
+      },
+    });
+    (setupObj.publisher as any).publishReel = vi.fn();
+    const now = Date.now();
+    (setupObj.db.scheduledPost as any).findMany = vi.fn().mockResolvedValue(
+      Array.from({ length: 30 }, (_, idx) => ({
+        publishedAt: new Date(now - (30 - idx) * 60_000),
+        lastProgressAt: null,
+        createdAt: new Date(now),
+      })),
+    );
+
+    await setupObj.worker.publish(setupObj.job);
+
+    expect((setupObj.publisher as any).publishReel).not.toHaveBeenCalled();
+    expect(setupObj.db.scheduledPost.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'SCHEDULED',
+          revision: 4,
+          lastErrorCode: 'REEL_QUOTA_DEFERRED',
+        }),
+      }),
+    );
+    expect(setupObj.db.outboxEvent.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { dedupeKey: 'post-publish:p1:rev:4' },
+      }),
+    );
+  });
+
+  it('does not re-run FINISH blindly when interrupted at metaUploadPhase=FINISH, and passes persistedVideoId on reconciliation', async () => {
+    const interrupted = setup('QUEUED', 3, {
+      isAiGenerated: true,
+      metaUploadVideoId: 'reel_stuck',
+      metaUploadPhase: 'FINISH',
+      mediaAsset: {
+        type: 'VIDEO',
+        status: 'VALIDATED',
+        storageKey: 'reel.mp4',
+        width: 1080,
+        height: 1920,
+        durationMs: 20_000,
+        fps: 30,
+      },
+    });
+    (interrupted.publisher as any).publishReel = vi.fn();
+
+    await interrupted.worker.publish(interrupted.job);
+
+    expect((interrupted.publisher as any).publishReel).not.toHaveBeenCalled();
+    expect(interrupted.db.scheduledPost.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'p1' },
+        data: expect.objectContaining({ status: 'PUBLISH_UNKNOWN' }),
+      }),
+    );
+
+    const rec = setup('PUBLISH_UNKNOWN', 3, {
+      isAiGenerated: true,
+      metaUploadVideoId: 'reel_stuck',
+      mediaAsset: {
+        type: 'VIDEO',
+        status: 'VALIDATED',
+        storageKey: 'reel.mp4',
+      },
+    });
+    rec.publisher.reconcilePublishedPost.mockResolvedValue({
+      objectId: 'reel_stuck',
+      processingRequired: false,
+    });
+    (rec.publisher as any).getReelIdentifiers = vi.fn().mockResolvedValue({
+      permalink: 'https://www.facebook.com/reel/reel_stuck',
+      postId: 'post_real_123',
+    });
+
+    await rec.worker.reconcilePost('p1', 3);
+    expect(rec.publisher.reconcilePublishedPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isAiGenerated: true,
+        persistedVideoId: 'reel_stuck',
+      }),
+    );
+    expect(rec.db.scheduledPost.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'p1' },
+        data: expect.objectContaining({
+          facebookPermalink: 'https://www.facebook.com/reel/reel_stuck',
+          facebookPostId: 'post_real_123',
+        }),
+      }),
+    );
+  });
+
+  it('publishes first comment on Reel and falls back to facebookPostId if video_id comment is rejected', async () => {
+    const { worker, db, publisher, job } = setup('COMMENT_PENDING', 3, {
+      isAiGenerated: true,
+      facebookObjectId: 'reel_vid_1',
+      facebookPostId: 'page_post_1',
+    });
+
+    publisher.publishPageComment
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Unsupported edge'), { code: '100', category: 'VALIDATION' }),
+      )
+      .mockResolvedValueOnce({ commentId: 'reel_comment_1' });
+
+    await worker.comment(job);
+
+    expect(publisher.publishPageComment).toHaveBeenNthCalledWith(1, {
+      objectId: 'reel_vid_1',
+      token: 'synthetic-token',
+      message: 'Comentario',
+    });
+    expect(publisher.publishPageComment).toHaveBeenNthCalledWith(2, {
+      objectId: 'page_post_1',
+      token: 'synthetic-token',
+      message: 'Comentario',
+    });
+    expect(db.scheduledPost.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'p1' },
+        data: expect.objectContaining({
+          status: 'COMPLETED',
+          facebookCommentId: 'reel_comment_1',
+        }),
+      }),
+    );
+  });
+});

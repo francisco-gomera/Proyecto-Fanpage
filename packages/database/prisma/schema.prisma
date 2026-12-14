@@ -291,6 +291,7 @@ model MediaAsset {
   width                Int?
   height               Int?
   durationMs           Int?
+  fps                  Float?
   createdAt            DateTime        @default(now())
   updatedAt            DateTime        @updatedAt
   workspace            Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -308,6 +309,9 @@ model ScheduledPost {
   facebookPageId          String
   mediaAssetId            String
   coverPhotoAssetId       String?
+  isAiGenerated           Boolean              @default(false)
+  metaUploadVideoId       String?
+  metaUploadPhase         String?
   publicationGroupId      String?
   message                 String
   firstComment            String?
@@ -343,6 +347,7 @@ model ScheduledPost {
   @@index([workspaceId, scheduledFor])
   @@index([status, scheduledFor])
   @@index([facebookPageId, status])
+  @@index([facebookPageId, isAiGenerated, status])
   @@index([workspaceId, status, scheduledFor, id])
   @@index([workspaceId, publishedAt, id])
   @@index([workspaceId, createdAt, id])

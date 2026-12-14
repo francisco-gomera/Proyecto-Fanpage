@@ -47,6 +47,7 @@ export const createPostSchema = z.object({
   facebookPageId: z.string().min(1),
   mediaAssetId: z.string().min(1),
   coverPhotoAssetId: z.string().min(1).nullable().optional(),
+  isAiGenerated: z.boolean().default(false),
   message: z.string().max(63206).default(''),
   firstComment: z
     .string()
@@ -83,7 +84,12 @@ export const createPostBatchSchema = createPostSchema
       });
     }
   });
-export const updatePostSchema = createPostSchema.partial();
+export const updatePostSchema = createPostSchema.omit({ isAiGenerated: true }).partial().extend({
+  isAiGenerated: z.boolean().optional(),
+});
+export const reelsQuotaQuerySchema = z.object({
+  scheduledFor: z.string().datetime().optional(),
+});
 export const postListQuerySchema = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(1000).default(50),
@@ -106,6 +112,172 @@ export const postHistoryQuerySchema = z.object({
 export type CreatePostInput = z.infer<typeof createPostSchema>;
 export type CreatePostBatchInput = z.infer<typeof createPostBatchSchema>;
 export type PresignMediaInput = z.infer<typeof presignMediaSchema>;
+
+export const REEL_DAILY_QUOTA = 30;
+export const REEL_QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const REEL_MIN_DURATION_SEC = 3;
+export const REEL_MAX_DURATION_SEC = 90;
+export const REEL_MIN_WIDTH = 540;
+export const REEL_MIN_HEIGHT = 960;
+export const REEL_MIN_FPS = 24;
+export const REEL_MAX_FPS = 60;
+export const REEL_ASPECT_RATIO = 9 / 16;
+export const REEL_ASPECT_RATIO_TOLERANCE = 0.02;
+
+export type ReelVideoMetadataInput = {
+  type?: string | null;
+  width?: number | null;
+  height?: number | null;
+  durationMs?: number | null;
+  durationSec?: number | null;
+  fps?: number | null;
+};
+
+export type ReelValidationResult = { valid: true } | { valid: false; reason: string; code: string };
+
+export function validateReelVideoMetadata(input: ReelVideoMetadataInput): ReelValidationResult {
+  if (input.type && input.type !== 'VIDEO') {
+    return {
+      valid: false,
+      code: 'REEL_REQUIRES_VIDEO',
+      reason:
+        'La declaración de IA mediante esta función solo está disponible para vídeos compatibles con Reels.',
+    };
+  }
+
+  const width = input.width ?? null;
+  const height = input.height ?? null;
+  if (!width || !height || width <= 0 || height <= 0) {
+    return {
+      valid: false,
+      code: 'REEL_METADATA_MISSING',
+      reason:
+        'No se pudo determinar la resolución del vídeo para validar los requisitos de Reel (mínimo 540×960, relación 9:16).',
+    };
+  }
+
+  const ratio = width / height;
+  if (Math.abs(ratio - REEL_ASPECT_RATIO) > REEL_ASPECT_RATIO_TOLERANCE) {
+    return {
+      valid: false,
+      code: 'REEL_INVALID_ASPECT_RATIO',
+      reason: `El vídeo debe tener relación de aspecto 9:16 para publicarse como Reel (actual: ${width}×${height}).`,
+    };
+  }
+
+  if (width < REEL_MIN_WIDTH || height < REEL_MIN_HEIGHT) {
+    return {
+      valid: false,
+      code: 'REEL_RESOLUTION_TOO_LOW',
+      reason: `La resolución mínima para Reels es ${REEL_MIN_WIDTH}×${REEL_MIN_HEIGHT} px (actual: ${width}×${height} px).`,
+    };
+  }
+
+  const durationSec =
+    typeof input.durationSec === 'number' && Number.isFinite(input.durationSec)
+      ? input.durationSec
+      : typeof input.durationMs === 'number' && Number.isFinite(input.durationMs)
+        ? input.durationMs / 1000
+        : null;
+
+  if (durationSec === null || durationSec <= 0) {
+    return {
+      valid: false,
+      code: 'REEL_METADATA_MISSING',
+      reason:
+        'No se pudo determinar la duración del vídeo para validar los requisitos de Reel (3 a 90 segundos).',
+    };
+  }
+
+  if (durationSec < REEL_MIN_DURATION_SEC || durationSec > REEL_MAX_DURATION_SEC) {
+    return {
+      valid: false,
+      code: 'REEL_INVALID_DURATION',
+      reason: `La duración del Reel debe estar entre ${REEL_MIN_DURATION_SEC} y ${REEL_MAX_DURATION_SEC} segundos (actual: ${durationSec.toFixed(1)} s).`,
+    };
+  }
+
+  if (typeof input.fps === 'number' && Number.isFinite(input.fps)) {
+    if (input.fps < REEL_MIN_FPS || input.fps > REEL_MAX_FPS) {
+      return {
+        valid: false,
+        code: 'REEL_INVALID_FPS',
+        reason: `La velocidad de fotogramas del Reel debe estar entre ${REEL_MIN_FPS} y ${REEL_MAX_FPS} fps (actual: ${input.fps} fps).`,
+      };
+    }
+  } else {
+    return {
+      valid: false,
+      code: 'REEL_METADATA_MISSING',
+      reason:
+        'No se pudo determinar los fotogramas por segundo (fps) del vídeo para validar los requisitos de Reel (24 a 60 fps).',
+    };
+  }
+
+  return { valid: true };
+}
+
+export const AI_REEL_QUOTA_ACTIVE_STATUSES = [
+  'SCHEDULED',
+  'WAITING_MEDIA',
+  'QUEUED',
+  'PUBLISHING',
+  'PUBLISH_UNKNOWN',
+  'PROCESSING_MEDIA',
+  'PUBLISHED',
+  'COMMENT_PENDING',
+  'COMMENT_FAILED',
+  'COMPLETED',
+] as const;
+
+export function countAiReelsInRolling24hWindow(
+  existingTimestamps: readonly Date[],
+  targetTime: Date,
+): { used: number; remaining: number; exceeded: boolean } {
+  const targetMs = targetTime.getTime();
+  const points = existingTimestamps
+    .map((d) => d.getTime())
+    .filter((ms) => Number.isFinite(ms) && Math.abs(ms - targetMs) <= REEL_QUOTA_WINDOW_MS)
+    .sort((a, b) => a - b);
+
+  if (points.length === 0) {
+    return { used: 0, remaining: REEL_DAILY_QUOTA, exceeded: false };
+  }
+
+  // Candidate window starts that contain targetMs: [targetMs - 24h, targetMs]
+  const candidateStarts = new Set<number>([targetMs - REEL_QUOTA_WINDOW_MS, targetMs]);
+  for (const p of points) {
+    if (p >= targetMs - REEL_QUOTA_WINDOW_MS && p <= targetMs) {
+      candidateStarts.add(p);
+    }
+    const startFromEnd = p - REEL_QUOTA_WINDOW_MS;
+    if (startFromEnd >= targetMs - REEL_QUOTA_WINDOW_MS && startFromEnd <= targetMs) {
+      candidateStarts.add(startFromEnd);
+    }
+  }
+
+  let maxUsed = 0;
+  for (const start of candidateStarts) {
+    const end = start + REEL_QUOTA_WINDOW_MS;
+    if (targetMs < start || targetMs > end) continue;
+    let count = 0;
+    for (const p of points) {
+      if (p >= start && p <= end) {
+        count++;
+      }
+    }
+    if (count > maxUsed) {
+      maxUsed = count;
+    }
+  }
+
+  const remaining = Math.max(0, REEL_DAILY_QUOTA - maxUsed);
+  return {
+    used: maxUsed,
+    remaining,
+    exceeded: maxUsed >= REEL_DAILY_QUOTA,
+  };
+}
 
 export const metaAuthIntents = ['SIGNUP_OR_LOGIN', 'REAUTHORIZE'] as const;
 export const pageSelectionStatuses = ['AVAILABLE', 'SELECTED', 'DISABLED'] as const;

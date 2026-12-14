@@ -138,6 +138,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               Eliminación de datos
             </Link>
+            <span>·</span>
+            <Link
+              href="/about"
+              style={{
+                color: '#64748b',
+                textDecoration: 'none',
+                transition: 'color 0.15s',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = '#a5b4fc')}
+              onMouseLeave={(e) => (e.currentTarget.style.color = '#64748b')}
+            >
+              Sobre nosotros
+            </Link>
           </div>
         </div>
       </aside>
@@ -171,6 +184,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
             <Link href="/data-deletion" style={{ color: '#94a3b8', textDecoration: 'none' }}>
               Instrucciones de Eliminación de Datos
+            </Link>
+            <Link href="/about" style={{ color: '#94a3b8', textDecoration: 'none' }}>
+              Sobre nosotros
             </Link>
           </div>
         </footer>

@@ -15,6 +15,7 @@ import { PrismaService } from '../common/prisma.service';
 import { releasePostsForValidatedMedia, ensureOutboxEvent } from '@fanpage/database';
 import { outboxKeys } from '@fanpage/contracts';
 import { OBJECT_STORAGE, type ObjectStoragePort } from '../storage/object-storage.port';
+import { extractVideoMetadataFromUrl } from './video-metadata';
 
 @Injectable()
 export class MediaService {
@@ -127,6 +128,22 @@ export class MediaService {
       return this.safe(updated);
     }
 
+    // Best-effort metadata extraction for videos (needed for early Reel validation)
+    let probedMeta: {
+      width: number | null;
+      height: number | null;
+      durationMs: number | null;
+      fps: number | null;
+    } | null = null;
+    if (typeof this.storage.presignDownload === 'function') {
+      try {
+        const probeUrl = await this.storage.presignDownload(checkKey, 300);
+        probedMeta = await extractVideoMetadataFromUrl(probeUrl);
+      } catch {
+        probedMeta = null;
+      }
+    }
+
     // Videos: move to UPLOADED status and delegate solely via Transactional Outbox
     const updated = await this.prisma.$transaction(async (tx) => {
       const asset = await tx.mediaAsset.update({
@@ -139,6 +156,14 @@ export class MediaService {
           },
           processingQueuedAt: new Date(),
           checksum: head.checksum,
+          ...(probedMeta
+            ? {
+                width: probedMeta.width ?? media.width,
+                height: probedMeta.height ?? media.height,
+                durationMs: probedMeta.durationMs ?? media.durationMs,
+                fps: probedMeta.fps ?? media.fps,
+              }
+            : {}),
         },
       });
 
@@ -203,6 +228,10 @@ export class MediaService {
     originalName: string;
     mimeType: string;
     sizeBytes: bigint;
+    width?: number | null;
+    height?: number | null;
+    durationMs?: number | null;
+    fps?: number | null;
     processingStatus?: string | null;
     processingError?: string | null;
     processingGeneration?: number;
@@ -217,6 +246,10 @@ export class MediaService {
       originalName: asset.originalName,
       mimeType: asset.mimeType,
       sizeBytes: Number(asset.sizeBytes),
+      width: asset.width ?? null,
+      height: asset.height ?? null,
+      durationMs: asset.durationMs ?? null,
+      fps: asset.fps ?? null,
     };
   }
 }

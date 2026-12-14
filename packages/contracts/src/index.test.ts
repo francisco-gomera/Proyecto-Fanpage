@@ -162,4 +162,132 @@ describe('contracts', () => {
     expect(normalizeFacebookPermalink('')).toBeNull();
     expect(normalizeFacebookPermalink('   ')).toBeNull();
   });
+
+  it('handles isAiGenerated defaults and preserves it on partial updatePostSchema', async () => {
+    const { updatePostSchema } = await import('./index.js');
+
+    const created = createPostSchema.parse({
+      facebookPageId: 'p1',
+      mediaAssetId: 'm1',
+      timezone: 'America/La_Paz',
+    });
+    expect(created.isAiGenerated).toBe(false);
+
+    const createdAi = createPostBatchSchema.parse({
+      facebookPageIds: ['p1', 'p2'],
+      mediaAssetId: 'm1',
+      timezone: 'America/La_Paz',
+      publishNow: true,
+      isAiGenerated: true,
+    });
+    expect(createdAi.isAiGenerated).toBe(true);
+
+    // Omitting isAiGenerated during PATCH must keep it undefined, never reset to false
+    const partialUpdate = updatePostSchema.parse({ message: 'Actualizado' });
+    expect(partialUpdate.isAiGenerated).toBeUndefined();
+    expect('isAiGenerated' in partialUpdate).toBe(false);
+  });
+
+  it('validates Reel video metadata and 24h rolling quota accurately', async () => {
+    const { validateReelVideoMetadata, countAiReelsInRolling24hWindow } =
+      await import('./index.js');
+
+    expect(
+      validateReelVideoMetadata({
+        type: 'VIDEO',
+        width: 1080,
+        height: 1920,
+        durationMs: 15000,
+        fps: 30,
+      }),
+    ).toEqual({ valid: true });
+
+    expect(
+      validateReelVideoMetadata({
+        type: 'IMAGE',
+        width: 1080,
+        height: 1920,
+        durationMs: 15000,
+        fps: 30,
+      }),
+    ).toMatchObject({ valid: false, code: 'REEL_REQUIRES_VIDEO' });
+
+    expect(
+      validateReelVideoMetadata({
+        type: 'VIDEO',
+        width: 1920,
+        height: 1080,
+        durationMs: 15000,
+        fps: 30,
+      }),
+    ).toMatchObject({ valid: false, code: 'REEL_INVALID_ASPECT_RATIO' });
+
+    expect(
+      validateReelVideoMetadata({
+        type: 'VIDEO',
+        width: 360,
+        height: 640,
+        durationMs: 15000,
+        fps: 30,
+      }),
+    ).toMatchObject({ valid: false, code: 'REEL_RESOLUTION_TOO_LOW' });
+
+    expect(
+      validateReelVideoMetadata({
+        type: 'VIDEO',
+        width: 720,
+        height: 1280,
+        durationMs: 2500,
+        fps: 30,
+      }),
+    ).toMatchObject({ valid: false, code: 'REEL_INVALID_DURATION' });
+
+    expect(
+      validateReelVideoMetadata({
+        type: 'VIDEO',
+        width: 720,
+        height: 1280,
+        durationMs: 95000,
+        fps: 30,
+      }),
+    ).toMatchObject({ valid: false, code: 'REEL_INVALID_DURATION' });
+
+    expect(
+      validateReelVideoMetadata({
+        type: 'VIDEO',
+        width: 720,
+        height: 1280,
+        durationMs: 15000,
+        fps: 15,
+      }),
+    ).toMatchObject({ valid: false, code: 'REEL_INVALID_FPS' });
+
+    expect(
+      validateReelVideoMetadata({
+        type: 'VIDEO',
+        width: 720,
+        height: 1280,
+        durationMs: 15000,
+        fps: 75,
+      }),
+    ).toMatchObject({ valid: false, code: 'REEL_INVALID_FPS' });
+
+    const now = new Date('2026-12-14T12:00:00Z');
+    const thirtyRecent = Array.from(
+      { length: 30 },
+      (_, idx) => new Date(now.getTime() - idx * 60_000),
+    );
+    expect(countAiReelsInRolling24hWindow(thirtyRecent, now)).toEqual({
+      used: 30,
+      remaining: 0,
+      exceeded: true,
+    });
+
+    const olderThan24h = new Date(now.getTime() - 25 * 60 * 60 * 1000);
+    expect(countAiReelsInRolling24hWindow([olderThan24h], now)).toEqual({
+      used: 0,
+      remaining: 30,
+      exceeded: false,
+    });
+  });
 });

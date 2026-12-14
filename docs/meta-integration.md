@@ -59,3 +59,47 @@ Ante token vencido o revocado, la conexión queda en `ERROR` y las Pages en `TOK
 ## Prueba real obligatoria
 
 Ejecutar foto y video en una Page de prueba, confirmar visualmente autoría del comentario, revocar el token y conservar evidencias para App Review. Hasta entonces las fases 7, 8 y 10 no están aceptadas en entorno real.
+
+## Integración de Reels con declaración de IA (`video_reels`)
+
+Revisión documental realizada: 2026-12-14.
+
+### Versión y Feature Flag
+
+- La versión de Graph API es configurable mediante `META_GRAPH_API_VERSION` (formato `vN.N`, por defecto `v26.0`, compatible con `v27.0`). Opcionalmente puede sobrescribirse para Reels mediante `META_REELS_GRAPH_API_VERSION`.
+- Feature flag `META_AI_REELS_ENABLED` (por defecto activo salvo `'false'`). Si está desactivado, la creación con `isAiGenerated=true` se rechaza claramente en la API y el worker marca los pendientes como `PUBLISH_FAILED` sin hacer fallback a `publishVideo()`.
+
+### Flujo y parámetros verificados en documentación oficial
+
+1. **START** (`POST https://graph.facebook.com/{version}/{page-id}/video_reels`):
+   - Parámetros: `upload_phase=start`, `access_token`, `appsecret_proof`.
+   - Respuesta: `{ video_id, upload_url }` (donde `upload_url` apunta a `rupload.facebook.com`).
+2. **TRANSFER** (`POST {upload_url}` en `rupload.facebook.com`):
+   - Autenticación: header `Authorization: OAuth {page_access_token}`. `appsecret_proof` aplica a las llamadas a `graph.facebook.com` (START, Status, FINISH, comentarios, permalink y reconciliación), no a `rupload.facebook.com`.
+   - Modo `file_url` (preferido): header `file_url: <URL HTTPS firmada sin bloqueo en robots.txt para facebookexternalhit/1.1 y fuera de CDN Meta>`.
+   - Fallback binario en streaming: headers `offset: <bytes_transfered>`, `file_size: <total_bytes>`, `Content-Type: application/octet-stream`, enviando el stream desde R2 sin cargar el archivo completo en memoria.
+   - Respuesta: `{ "success": true }`.
+3. **Estado de sesión / procesamiento** (`GET /{video_id}?fields=status`):
+   - Devuelve `status.uploading_phase` (incluye `status` y `bytes_transfered` para reanudar TRANSFER), `status.processing_phase` y `status.publishing_phase`.
+4. **FINISH** (`POST https://graph.facebook.com/{version}/{page-id}/video_reels`):
+   - Parámetros: `upload_phase=finish`, `video_id`, `video_state=PUBLISHED`, `description`, y `is_ai_generated=true` **únicamente** cuando `isAiGenerated === true` (se omite cuando es `false`; nunca se envía `false`).
+   - Respuesta: `{ "success": true }` (no devuelve `post_id`).
+   - Reintento: nunca se repite a ciegas ante fallo de red o 5xx; pasa a `PUBLISH_UNKNOWN` para reconciliación.
+5. **Permisos y tareas requeridos**:
+   - Token de Page de usuario con tarea `CREATE_CONTENT` (o `MANAGE`/`ADMINISTER`) y permisos `pages_show_list`, `pages_read_engagement`, `pages_manage_posts` (más `pages_manage_engagement` para comentarios).
+6. **Identificadores, permalink, comentarios y portada**:
+   - `facebookObjectId` guarda el `video_id`.
+   - Permalink: `GET /{video_id}?fields=permalink_url` (se intenta consultar también `post_id` cuando esté expuesto; nunca se asume `video_id === post_id`).
+   - Comentario automático: `POST /{video_id}/comments` con el Page Access Token (verificar en prueba real en Facebook si `video_id` o `post_id` aplica según la Page).
+   - Portada personalizada: `POST /{page-id}/video_reels` no admite `thumb_url` ni parámetro directo de portada (Meta usa `POST /{video_id}/thumbnails` multipart como flujo separado). Por tanto, con `isAiGenerated=true` no se envía `thumb_url` y la UI avisa que la portada personalizada no se aplicará en Reels.
+7. **Reconciliación**:
+   - `GET /{page-id}/video_reels?fields=id,description,updated_time&limit=25` junto con el `video_id` persistido de START cuando esté disponible.
+8. **Requisitos del vídeo y cuota**:
+   - Formato `.mp4`, relación `9:16`, duración `3` a `90` segundos, resolución mínima `540×960` px, `24` a `60` fps, H.264/H.265 + AAC.
+   - Cuota: máximo `30` Reels por página cada `24` horas (ventana móvil).
+
+### Pendientes de verificación en prueba real controlada (Fase 13)
+
+- Confirmar visualmente en Facebook la etiqueta de información de IA en la publicación real.
+- Confirmar si `GET /{video_id}?fields=post_id` devuelve `post_id` para Reels publicados por API y validar `POST /{video_id}/comments` en Page real.
+- Confirmar si la URL firmada de R2 es descargada directamente vía `file_url` por `facebookexternalhit/1.1` o si activa el fallback binario.

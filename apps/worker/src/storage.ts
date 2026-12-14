@@ -57,6 +57,24 @@ export class WorkerStorage {
     await pipeline(res.Body as Readable, writeStream);
   }
 
+  async getStream(key: string, offset = 0): Promise<{ stream: Readable; sizeBytes: number }> {
+    const head = await this.client.send(
+      new HeadObjectCommand({ Bucket: process.env.OBJECT_STORAGE_BUCKET!, Key: key }),
+    );
+    const sizeBytes = head.ContentLength ?? 0;
+    const res = await this.client.send(
+      new GetObjectCommand({
+        Bucket: process.env.OBJECT_STORAGE_BUCKET!,
+        Key: key,
+        ...(offset > 0 ? { Range: `bytes=${offset}-` } : {}),
+      }),
+    );
+    if (!res.Body) {
+      throw new Error(`S3 object body is empty for key: ${key}`);
+    }
+    return { stream: res.Body as Readable, sizeBytes };
+  }
+
   async uploadFromFile(key: string, filePath: string, contentType: string): Promise<void> {
     const fileStream = fs.createReadStream(filePath);
     const fileStat = fs.statSync(filePath);

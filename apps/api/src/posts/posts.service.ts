@@ -11,9 +11,17 @@ import {
   postCalendarQuerySchema,
   postHistoryQuerySchema,
   normalizeFacebookPermalink,
+  reelsQuotaQuerySchema,
+  validateReelVideoMetadata,
+  countAiReelsInRolling24hWindow,
+  AI_REEL_QUOTA_ACTIVE_STATUSES,
+  REEL_DAILY_QUOTA,
+  REEL_QUOTA_WINDOW_MS,
 } from '@fanpage/contracts';
+import { isAiReelsEnabled } from '@fanpage/config';
 import { logger } from '@fanpage/logger';
 import { OutboxService } from '../outbox/outbox.service';
+import { extractVideoMetadataFromUrl } from '../media/video-metadata';
 import {
   BadRequestException,
   ConflictException,
@@ -52,6 +60,7 @@ export class PostsService {
     facebookPageId: true,
     mediaAssetId: true,
     coverPhotoAssetId: true,
+    isAiGenerated: true,
     message: true,
     firstComment: true,
     status: true,
@@ -90,6 +99,10 @@ export class PostsService {
         thumbnailStorageKey: true,
         rawDeletedAt: true,
         processedDeletedAt: true,
+        width: true,
+        height: true,
+        durationMs: true,
+        fps: true,
       },
     },
     coverPhotoAsset: {
@@ -129,6 +142,10 @@ export class PostsService {
         thumbnailStorageKey: true,
         rawDeletedAt: true,
         processedDeletedAt: true,
+        width: true,
+        height: true,
+        durationMs: true,
+        fps: true,
       },
     },
     coverPhotoAsset: {
@@ -168,6 +185,204 @@ export class PostsService {
     if (!media) throw new BadRequestException('Media is not available in this workspace');
   }
 
+  private async ensureMediaMetadataForReel(media: {
+    id: string;
+    type: string;
+    width: number | null;
+    height: number | null;
+    durationMs: number | null;
+    fps: number | null;
+    processedStorageKey: string | null;
+    rawStorageKey: string | null;
+    storageKey: string;
+  }) {
+    if (
+      media.type !== 'VIDEO' ||
+      (media.width && media.height && media.durationMs && media.fps !== null)
+    ) {
+      return media;
+    }
+
+    if (typeof this.storage.presignDownload !== 'function') {
+      return media;
+    }
+
+    const activeKey = media.processedStorageKey ?? media.rawStorageKey ?? media.storageKey;
+    if (!activeKey) return media;
+
+    try {
+      const url = await this.storage.presignDownload(activeKey, 300);
+      const probed = await extractVideoMetadataFromUrl(url);
+      if (!probed) return media;
+
+      const nextWidth = media.width ?? probed.width;
+      const nextHeight = media.height ?? probed.height;
+      const nextDurationMs = media.durationMs ?? probed.durationMs;
+      const nextFps = media.fps ?? probed.fps;
+
+      if (
+        nextWidth !== media.width ||
+        nextHeight !== media.height ||
+        nextDurationMs !== media.durationMs ||
+        nextFps !== media.fps
+      ) {
+        await this.prisma.mediaAsset.update({
+          where: { id: media.id },
+          data: {
+            width: nextWidth,
+            height: nextHeight,
+            durationMs: nextDurationMs,
+            fps: nextFps,
+          },
+        });
+      }
+
+      return {
+        ...media,
+        width: nextWidth,
+        height: nextHeight,
+        durationMs: nextDurationMs,
+        fps: nextFps,
+      };
+    } catch {
+      return media;
+    }
+  }
+
+  private async getPageReelsQuotaUsage(
+    pageId: string,
+    targetTime: Date,
+    excludePostId?: string,
+  ): Promise<{ used: number; remaining: number; exceeded: boolean }> {
+    const windowStart = new Date(targetTime.getTime() - REEL_QUOTA_WINDOW_MS);
+    const windowEnd = new Date(targetTime.getTime() + REEL_QUOTA_WINDOW_MS);
+
+    const existing = await this.prisma.scheduledPost.findMany({
+      where: {
+        facebookPageId: pageId,
+        isAiGenerated: true,
+        ...(excludePostId ? { id: { not: excludePostId } } : {}),
+        status: { in: [...AI_REEL_QUOTA_ACTIVE_STATUSES] },
+        OR: [
+          { publishedAt: { gte: windowStart, lte: windowEnd } },
+          { publishedAt: null, scheduledFor: { gte: windowStart, lte: windowEnd } },
+        ],
+      },
+      select: {
+        publishedAt: true,
+        scheduledFor: true,
+        createdAt: true,
+      },
+    });
+
+    const timestamps = existing.map((row) => row.publishedAt ?? row.scheduledFor ?? row.createdAt);
+    return countAiReelsInRolling24hWindow(timestamps, targetTime);
+  }
+
+  private async validateAiReelCreation(params: {
+    workspaceId: string;
+    mediaId: string;
+    pageIds: string[];
+    targetTime: Date;
+    excludePostId?: string;
+  }) {
+    if (!isAiReelsEnabled()) {
+      throw new BadRequestException(
+        'La publicación de Reels con declaración de IA está desactivada temporalmente.',
+      );
+    }
+
+    const rawMedia = await this.prisma.mediaAsset.findFirst({
+      where: {
+        id: params.mediaId,
+        workspaceId: params.workspaceId,
+        status: { in: ['VALIDATED', 'UPLOADED', 'PROCESSING'] },
+      },
+      select: {
+        id: true,
+        type: true,
+        width: true,
+        height: true,
+        durationMs: true,
+        fps: true,
+        processedStorageKey: true,
+        rawStorageKey: true,
+        storageKey: true,
+      },
+    });
+    if (!rawMedia) {
+      throw new BadRequestException('Media is not available in this workspace');
+    }
+
+    const media = await this.ensureMediaMetadataForReel(rawMedia);
+    const validation = validateReelVideoMetadata({
+      type: media.type,
+      width: media.width,
+      height: media.height,
+      durationMs: media.durationMs,
+      fps: media.fps,
+    });
+    if (!validation.valid) {
+      throw new BadRequestException(validation.reason);
+    }
+
+    const pages = await this.prisma.facebookPage.findMany({
+      where: { id: { in: params.pageIds }, workspaceId: params.workspaceId },
+      select: { id: true, name: true },
+    });
+    const pageNameMap = new Map(pages.map((p) => [p.id, p.name]));
+
+    for (const pageId of params.pageIds) {
+      const quota = await this.getPageReelsQuotaUsage(
+        pageId,
+        params.targetTime,
+        params.excludePostId,
+      );
+      if (quota.exceeded) {
+        const pageName = pageNameMap.get(pageId) ?? pageId;
+        throw new BadRequestException(
+          `La página "${pageName}" alcanzó el límite de ${REEL_DAILY_QUOTA} Reels en 24 horas (cupos restantes: ${quota.remaining}). Programa para otra hora o desmarca esa página.`,
+        );
+      }
+    }
+  }
+
+  async getReelsQuota(workspaceId: string, query: unknown) {
+    const parsed = reelsQuotaQuerySchema.parse(query ?? {});
+    const targetTime = parsed.scheduledFor ? new Date(parsed.scheduledFor) : new Date();
+    if (isNaN(targetTime.getTime())) {
+      throw new BadRequestException('Fecha u hora inválida');
+    }
+
+    const pages = await this.prisma.facebookPage.findMany({
+      where: {
+        workspaceId,
+        selectionStatus: 'SELECTED',
+        accessStatus: 'ACTIVE',
+      },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+
+    const quotas = await Promise.all(
+      pages.map(async (page) => {
+        const usage = await this.getPageReelsQuotaUsage(page.id, targetTime);
+        return {
+          id: page.id,
+          name: page.name,
+          used: usage.used,
+          remaining: usage.remaining,
+        };
+      }),
+    );
+
+    return {
+      limit: REEL_DAILY_QUOTA,
+      aiReelsEnabled: isAiReelsEnabled(),
+      pages: quotas,
+    };
+  }
+
   private validateDate(date?: string | null, now = false) {
     if (!date) return null;
     const value = new Date(date);
@@ -193,6 +408,15 @@ export class PostsService {
     const now = new Date();
     const isImmediate = scheduledFor ? scheduledFor.getTime() <= now.getTime() : false;
 
+    if (value.isAiGenerated) {
+      await this.validateAiReelCreation({
+        workspaceId,
+        mediaId: value.mediaAssetId,
+        pageIds: [value.facebookPageId],
+        targetTime: scheduledFor ?? now,
+      });
+    }
+
     const { post, isReady } = await this.prisma.$transaction(async (tx) => {
       const media = await lockMedia(tx, value.mediaAssetId, workspaceId);
       if (!media) {
@@ -217,6 +441,7 @@ export class PostsService {
           facebookPageId: value.facebookPageId,
           mediaAssetId: value.mediaAssetId,
           coverPhotoAssetId: value.coverPhotoAssetId ?? null,
+          isAiGenerated: value.isAiGenerated,
           message: value.message,
           firstComment: value.firstComment,
           scheduledFor,
@@ -271,6 +496,15 @@ export class PostsService {
       throw new BadRequestException('Una o más Pages no están activas en este espacio');
     }
 
+    if (value.isAiGenerated) {
+      await this.validateAiReelCreation({
+        workspaceId,
+        mediaId: value.mediaAssetId,
+        pageIds: value.facebookPageIds,
+        targetTime: scheduledFor,
+      });
+    }
+
     const publicationGroupId = randomUUID();
     const now = new Date();
 
@@ -307,6 +541,7 @@ export class PostsService {
         facebookPageId,
         mediaAssetId: value.mediaAssetId,
         coverPhotoAssetId: value.coverPhotoAssetId ?? null,
+        isAiGenerated: value.isAiGenerated,
         message: value.message,
         firstComment: value.firstComment,
         scheduledFor,
@@ -427,6 +662,7 @@ export class PostsService {
       select: {
         id: true,
         publicationGroupId: true,
+        isAiGenerated: true,
         message: true,
         status: true,
         scheduledFor: true,
@@ -470,6 +706,7 @@ export class PostsService {
         return {
           id: p.id,
           publicationGroupId: p.publicationGroupId,
+          isAiGenerated: p.isAiGenerated,
           message: p.message,
           status: p.status,
           scheduledFor: p.scheduledFor,
@@ -640,15 +877,25 @@ export class PostsService {
     const value = updatePostSchema.parse(input);
     const pageId = value.facebookPageId ?? existing.facebookPageId;
     const mediaId = value.mediaAssetId ?? existing.mediaAssetId;
+    const nextIsAiGenerated = value.isAiGenerated ?? Boolean((existing as any).isAiGenerated);
     await this.dependencies(workspaceId, pageId, mediaId);
-    if (existing.status === 'SCHEDULED' || existing.status === 'QUEUED') {
-      await this.scheduling.cancel(id, existing.revision);
-    }
-    const revision = existing.revision + 1;
     const scheduledFor =
       value.scheduledFor === undefined
         ? existing.scheduledFor
         : this.validateDate(value.scheduledFor);
+    if (nextIsAiGenerated) {
+      await this.validateAiReelCreation({
+        workspaceId,
+        mediaId,
+        pageIds: [pageId],
+        targetTime: scheduledFor ?? new Date(),
+        excludePostId: id,
+      });
+    }
+    if (existing.status === 'SCHEDULED' || existing.status === 'QUEUED') {
+      await this.scheduling.cancel(id, existing.revision);
+    }
+    const revision = existing.revision + 1;
 
     const { updatedCount, isReady } = await this.prisma.$transaction(async (tx) => {
       let ready = true;
@@ -673,6 +920,7 @@ export class PostsService {
         },
         data: {
           ...value,
+          isAiGenerated: nextIsAiGenerated,
           scheduledFor,
           revision,
           status: postStatus,
@@ -773,6 +1021,15 @@ export class PostsService {
     }
     const scheduledFor = this.validateDate(scheduledForInput ?? post.scheduledFor?.toISOString());
     if (!scheduledFor) throw new BadRequestException('scheduledFor is required');
+    if ((post as any).isAiGenerated && post.mediaAssetId) {
+      await this.validateAiReelCreation({
+        workspaceId,
+        mediaId: post.mediaAssetId,
+        pageIds: [post.facebookPageId],
+        targetTime: scheduledFor,
+        excludePostId: id,
+      });
+    }
 
     const { updatedCount, isReady } = await this.prisma.$transaction(async (tx) => {
       let ready = true;
@@ -841,6 +1098,15 @@ export class PostsService {
       post.facebookObjectId
     ) {
       throw new ConflictException('No se puede publicar de inmediato en el estado actual.');
+    }
+    if ((post as any).isAiGenerated && post.mediaAssetId) {
+      await this.validateAiReelCreation({
+        workspaceId,
+        mediaId: post.mediaAssetId,
+        pageIds: [post.facebookPageId],
+        targetTime: new Date(),
+        excludePostId: id,
+      });
     }
 
     const { updatedCount, isReady } = await this.prisma.$transaction(async (tx) => {
@@ -1022,6 +1288,15 @@ export class PostsService {
       throw new ConflictException(
         'No se puede republicar en el estado actual. Actualiza el detalle.',
       );
+    }
+    if ((post as any).isAiGenerated && post.mediaAssetId) {
+      await this.validateAiReelCreation({
+        workspaceId,
+        mediaId: post.mediaAssetId,
+        pageIds: [post.facebookPageId],
+        targetTime: new Date(),
+        excludePostId: id,
+      });
     }
     await this.scheduling.assertRetryAvailable(id, post.revision, 'publish');
 
@@ -1273,6 +1548,14 @@ export class PostsService {
     await this.prisma.$transaction(async (tx) => {
       for (const post of candidates) {
         if (post.status === 'PUBLISH_FAILED') {
+          if ((post as any).isAiGenerated && !isAiReelsEnabled()) {
+            skipped.push({
+              postId: post.id,
+              reason: 'AI_REELS_DISABLED',
+            });
+            continue;
+          }
+
           if (post.facebookObjectId !== null) {
             skipped.push({
               postId: post.id,

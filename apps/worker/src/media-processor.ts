@@ -344,6 +344,7 @@ export class MediaProcessor {
     durationSec: number;
     width: number | null;
     height: number | null;
+    fps: number | null;
   }): Promise<{ status: 'VALIDATED' | 'STALE'; releasedCount: number }> {
     const tFinalize = performance.now();
     log.info('media_finalization_started', {
@@ -373,6 +374,7 @@ export class MediaProcessor {
             durationMs: params.durationSec > 0 ? Math.round(params.durationSec * 1000) : null,
             width: params.width ?? null,
             height: params.height ?? null,
+            fps: params.fps ?? null,
             processingLeaseId: null,
             processingLeaseUntil: null,
             processingError: null,
@@ -606,6 +608,14 @@ export class MediaProcessor {
       let finalizeSuccess = false;
       let finalizeError: unknown = null;
 
+      const finalMeta = processResult.metadata;
+      const rawW = finalMeta.width ?? meta.width ?? null;
+      const rawH = finalMeta.height ?? meta.height ?? null;
+      const rot = (((finalMeta.rotation ?? meta.rotation ?? 0) % 360) + 360) % 360;
+      const displayWidth = rawW && rawH && (rot === 90 || rot === 270) ? rawH : rawW;
+      const displayHeight = rawW && rawH && (rot === 90 || rot === 270) ? rawW : rawH;
+      const finalFps = finalMeta.fps ?? meta.fps ?? null;
+
       for (let attempt = 1; attempt <= maxFinalizeAttempts; attempt++) {
         try {
           const outcome = await this.finalizeProcessedVideo({
@@ -617,8 +627,9 @@ export class MediaProcessor {
             generation,
             sizeBytes: stats.size,
             durationSec,
-            width: processResult.metadata.width ?? meta.width ?? null,
-            height: processResult.metadata.height ?? meta.height ?? null,
+            width: displayWidth,
+            height: displayHeight,
+            fps: finalFps,
           });
 
           if (outcome.status === 'STALE') {

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Sparkles, ShieldCheck, CheckCircle2, Lock, ArrowRight } from 'lucide-react';
+import { CompanyFooter } from '../../components/company-footer';
 import { api } from '../../lib/api';
 
 export default function Login() {
@@ -289,6 +290,7 @@ export default function Login() {
               Eliminación de datos
             </Link>
           </p>
+          <CompanyFooter />
         </div>
       </section>
     </main>
