@@ -15,6 +15,7 @@ import { PostsModule } from './posts/posts.module';
 import { SchedulingModule } from './scheduling/scheduling.module';
 import { StorageModule } from './storage/storage.module';
 import { AnalyticsModule } from './analytics/analytics.module';
+import { CommentsModule } from './comments/comments.module';
 
 @Module({
   imports: [
@@ -35,6 +36,7 @@ import { AnalyticsModule } from './analytics/analytics.module';
     MediaModule,
     PostsModule,
     AnalyticsModule,
+    CommentsModule,
     HealthModule,
   ],
   controllers: [],
