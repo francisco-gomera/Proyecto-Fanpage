@@ -2,7 +2,7 @@ import { logger } from '@fanpage/logger';
 import { Injectable } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
 import zlib from 'node:zlib';
-import type { MetaApiError } from '@fanpage/contracts';
+import type { CommentPagePostDto, FacebookCommentDto, MetaApiError } from '@fanpage/contracts';
 
 type GraphError = {
   error?: { code?: number; error_subcode?: number; is_transient?: boolean; fbtrace_id?: string };
@@ -179,7 +179,8 @@ export class MetaGraphClient {
   }
   private normalize(error: GraphError['error'], status: number, requestId?: string): MetaApiError {
     const auth = status === 401 || error?.code === 190;
-    const permission = status === 403 || error?.code === 10;
+    const permission =
+      status === 403 || error?.code === 10 || error?.code === 200 || error?.code === 298;
     const rate = status === 429 || error?.code === 4 || error?.code === 17;
     return {
       category: auth
@@ -450,5 +451,171 @@ export class MetaGraphClient {
     }
 
     return result;
+  }
+
+  async listPagePublishedPosts(params: {
+    pageId: string;
+    pageToken: string;
+    after?: string | undefined;
+    limit?: number | undefined;
+  }): Promise<{ data: CommentPagePostDto[]; nextCursor: string | null }> {
+    type PostNode = {
+      id: string;
+      message?: string;
+      created_time: string;
+      full_picture?: string;
+      permalink_url?: string;
+      comments?: {
+        summary?: {
+          total_count?: number;
+        };
+      };
+    };
+    type PostsResponse = {
+      data?: PostNode[];
+      paging?: {
+        cursors?: { after?: string };
+        next?: string;
+      };
+    };
+
+    const queryParams = new URLSearchParams({
+      fields: 'id,message,created_time,full_picture,permalink_url,comments.limit(0).summary(true)',
+      limit: String(params.limit ?? 20),
+    });
+    if (params.after) {
+      queryParams.set('after', params.after);
+    }
+
+    const response = await this.request<PostsResponse>(
+      `${params.pageId}/published_posts?${queryParams.toString()}`,
+      {
+        token: params.pageToken,
+        retries: 2,
+      },
+    );
+
+    const data: CommentPagePostDto[] = (response.data ?? []).map((item) => ({
+      id: item.id,
+      message: item.message ?? '',
+      createdTime: item.created_time,
+      fullPicture: item.full_picture ?? null,
+      permalinkUrl: item.permalink_url ?? null,
+      commentCount: item.comments?.summary?.total_count ?? 0,
+    }));
+
+    const after = response.paging?.cursors?.after;
+    const nextCursor = response.paging?.next && after ? after : null;
+    return { data, nextCursor };
+  }
+
+  async listPostComments(params: {
+    postId: string;
+    pageToken: string;
+    after?: string | undefined;
+    limit?: number | undefined;
+  }): Promise<{ data: FacebookCommentDto[]; nextCursor: string | null }> {
+    type CommentNode = {
+      id: string;
+      message?: string;
+      from?: {
+        id?: string;
+        name?: string;
+        picture?: {
+          data?: {
+            url?: string;
+          };
+        };
+      };
+      created_time: string;
+      like_count?: number;
+      comment_count?: number;
+      is_hidden?: boolean;
+    };
+    type CommentsResponse = {
+      data?: CommentNode[];
+      paging?: {
+        cursors?: { after?: string };
+        next?: string;
+      };
+    };
+
+    const queryParams = new URLSearchParams({
+      fields: 'id,message,from{id,name,picture},created_time,like_count,comment_count,is_hidden',
+      order: 'reverse_chronological',
+      limit: String(params.limit ?? 25),
+    });
+    if (params.after) {
+      queryParams.set('after', params.after);
+    }
+
+    const response = await this.request<CommentsResponse>(
+      `${params.postId}/comments?${queryParams.toString()}`,
+      {
+        token: params.pageToken,
+        retries: 2,
+      },
+    );
+
+    const data: FacebookCommentDto[] = (response.data ?? []).map((item) => ({
+      id: item.id,
+      message: item.message ?? '',
+      createdTime: item.created_time,
+      likeCount: typeof item.like_count === 'number' ? item.like_count : 0,
+      commentCount: typeof item.comment_count === 'number' ? item.comment_count : 0,
+      isHidden: Boolean(item.is_hidden),
+      author: {
+        id: item.from?.id ?? null,
+        name: item.from?.name ?? 'Usuario de Facebook',
+        pictureUrl: item.from?.picture?.data?.url ?? null,
+      },
+    }));
+
+    const after = response.paging?.cursors?.after;
+    const nextCursor = response.paging?.next && after ? after : null;
+    return { data, nextCursor };
+  }
+
+  async replyToComment(params: {
+    commentId: string;
+    pageToken: string;
+    message: string;
+  }): Promise<{ commentId: string }> {
+    const response = await this.request<{ id: string }>(`${params.commentId}/comments`, {
+      method: 'POST',
+      token: params.pageToken,
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ message: params.message }).toString(),
+    });
+    return { commentId: response.id };
+  }
+
+  async setCommentHidden(params: {
+    commentId: string;
+    pageToken: string;
+    isHidden: boolean;
+  }): Promise<{ success: boolean }> {
+    const response = await this.request<{ success?: boolean }>(`${params.commentId}`, {
+      method: 'POST',
+      token: params.pageToken,
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ is_hidden: String(params.isHidden) }).toString(),
+    });
+    return { success: response.success ?? true };
+  }
+
+  async deleteComment(params: {
+    commentId: string;
+    pageToken: string;
+  }): Promise<{ success: boolean }> {
+    const response = await this.request<{ success?: boolean }>(`${params.commentId}`, {
+      method: 'DELETE',
+      token: params.pageToken,
+    });
+    return { success: response.success ?? true };
   }
 }

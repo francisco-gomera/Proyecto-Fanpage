@@ -723,3 +723,69 @@ export function resolvePreviewKey(media: MediaPreviewInput): string | null {
     null
   );
 }
+
+export const commentPostsQuerySchema = z.object({
+  pageId: z.string().min(1),
+  after: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export const commentsQuerySchema = z.object({
+  pageId: z.string().min(1),
+  postId: z.string().min(1),
+  after: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(25),
+});
+
+export const replyToCommentSchema = z.object({
+  pageId: z.string().min(1),
+  message: z
+    .string()
+    .transform((v) => v.trim())
+    .refine((v) => v.length >= 1, 'El comentario no puede estar vacío.')
+    .refine((v) => v.length <= 2000, 'El comentario no puede superar los 2000 caracteres.'),
+});
+
+export const setCommentHiddenSchema = z.object({
+  pageId: z.string().min(1),
+  isHidden: z.boolean(),
+});
+
+export const deleteCommentQuerySchema = z.object({
+  pageId: z.string().min(1),
+});
+
+export type CommentPagePostDto = {
+  id: string;
+  message: string;
+  createdTime: string;
+  fullPicture: string | null;
+  permalinkUrl: string | null;
+  commentCount: number;
+};
+
+export type CommentAuthorDto = {
+  id: string | null;
+  name: string;
+  pictureUrl: string | null;
+};
+
+export type FacebookCommentDto = {
+  id: string;
+  message: string;
+  createdTime: string;
+  likeCount: number;
+  commentCount: number;
+  isHidden: boolean;
+  author: CommentAuthorDto;
+};
+
+export type CommentPostsPageDto = {
+  data: CommentPagePostDto[];
+  nextCursor: string | null;
+};
+
+export type PostCommentsPageDto = {
+  data: FacebookCommentDto[];
+  nextCursor: string | null;
+};
