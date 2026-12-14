@@ -1,4 +1,24 @@
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+
+export type ApiError = Error & {
+  status?: number;
+  code?: string;
+  category?: string;
+};
+
+export function isAuthOrPermissionApiError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as ApiError;
+  return (
+    err.status === 401 ||
+    err.status === 403 ||
+    err.code === 'META_AUTH_REQUIRED' ||
+    err.code === 'META_PERMISSION_REQUIRED' ||
+    err.category === 'AUTH' ||
+    err.category === 'PERMISSION'
+  );
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API}/v1${path}`, {
     ...init,
@@ -7,7 +27,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.message ?? `Request failed (${response.status})`);
+    const err = new Error(body.message ?? `Request failed (${response.status})`) as ApiError;
+    err.status = response.status;
+    if (typeof body.code === 'string') err.code = body.code;
+    if (typeof body.category === 'string') err.category = body.category;
+    throw err;
   }
   return response.json();
 }

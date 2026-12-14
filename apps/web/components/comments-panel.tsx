@@ -1,0 +1,522 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import type { FacebookCommentDto, PostCommentsPageDto } from '@fanpage/contracts';
+import {
+  Eye,
+  EyeOff,
+  Heart,
+  MessageCircle,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-react';
+import { api, isAuthOrPermissionApiError } from '../lib/api';
+
+export type CommentsPanelProps = {
+  pageId: string;
+  postId: string;
+  pageName?: string;
+};
+
+export function formatRelativeDate(iso: string): string {
+  const timestamp = new Date(iso).getTime();
+  if (Number.isNaN(timestamp)) return 'Fecha desconocida';
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (diffSec < 60) return 'Hace un momento';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Hace ${diffMin} min`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `Hace ${diffHours} h`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `Hace ${diffDays} d`;
+  return new Date(timestamp).toLocaleDateString('es', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) {
+  const [comments, setComments] = useState<FacebookCommentDto[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [needsReconnect, setNeedsReconnect] = useState(false);
+
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [sendingReplyId, setSendingReplyId] = useState<string | null>(null);
+  const [moderatingId, setModeratingId] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const loadComments = useCallback(
+    async (cursor?: string) => {
+      if (!pageId || !postId) return;
+      if (cursor) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+        setError(null);
+        setNeedsReconnect(false);
+      }
+
+      try {
+        const params = new URLSearchParams({ pageId, postId });
+        if (cursor) params.set('after', cursor);
+
+        const res = await api<PostCommentsPageDto>(`/comments?${params.toString()}`);
+        setComments((prev) => (cursor ? [...prev, ...res.data] : res.data));
+        setNextCursor(res.nextCursor);
+        setError(null);
+        setNeedsReconnect(false);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'No se pudieron cargar los comentarios.');
+        setNeedsReconnect(isAuthOrPermissionApiError(err));
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [pageId, postId],
+  );
+
+  useEffect(() => {
+    setComments([]);
+    setNextCursor(null);
+    setActionFeedback(null);
+    void loadComments();
+  }, [loadComments]);
+
+  async function handleReply(commentId: string) {
+    if (sendingReplyId) return;
+    const raw = replyDrafts[commentId] ?? '';
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setActionFeedback({ type: 'error', message: 'Escribe una respuesta antes de enviar.' });
+      return;
+    }
+    if (trimmed.length > 2000) {
+      setActionFeedback({
+        type: 'error',
+        message: 'La respuesta no puede superar los 2000 caracteres.',
+      });
+      return;
+    }
+
+    setSendingReplyId(commentId);
+    setActionFeedback(null);
+
+    try {
+      await api<{ commentId: string }>(`/comments/${encodeURIComponent(commentId)}/replies`, {
+        method: 'POST',
+        body: JSON.stringify({ pageId, message: trimmed }),
+      });
+
+      setReplyDrafts((prev) => ({ ...prev, [commentId]: '' }));
+      setActionFeedback({
+        type: 'success',
+        message: `Respuesta publicada como ${pageName || 'la Page'}.`,
+      });
+      await loadComments();
+    } catch (err) {
+      setActionFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'No se pudo enviar la respuesta.',
+      });
+      if (isAuthOrPermissionApiError(err)) {
+        setNeedsReconnect(true);
+      }
+    } finally {
+      setSendingReplyId(null);
+    }
+  }
+
+  async function handleToggleHidden(comment: FacebookCommentDto) {
+    if (moderatingId) return;
+    setModeratingId(comment.id);
+    setActionFeedback(null);
+
+    try {
+      await api(`/comments/${encodeURIComponent(comment.id)}/hidden`, {
+        method: 'POST',
+        body: JSON.stringify({ pageId, isHidden: !comment.isHidden }),
+      });
+      setComments((prev) =>
+        prev.map((c) => (c.id === comment.id ? { ...c, isHidden: !comment.isHidden } : c)),
+      );
+      setActionFeedback({
+        type: 'success',
+        message: !comment.isHidden ? 'Comentario ocultado.' : 'Comentario visible nuevamente.',
+      });
+    } catch (err) {
+      setActionFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'No se pudo actualizar la visibilidad.',
+      });
+      if (isAuthOrPermissionApiError(err)) {
+        setNeedsReconnect(true);
+      }
+    } finally {
+      setModeratingId(null);
+    }
+  }
+
+  async function handleDelete(commentId: string) {
+    if (moderatingId) return;
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm('¿Eliminar este comentario de Facebook?')
+    ) {
+      return;
+    }
+    setModeratingId(commentId);
+    setActionFeedback(null);
+
+    try {
+      await api(`/comments/${encodeURIComponent(commentId)}?pageId=${encodeURIComponent(pageId)}`, {
+        method: 'DELETE',
+      });
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      setActionFeedback({ type: 'success', message: 'Comentario eliminado.' });
+    } catch (err) {
+      setActionFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'No se pudo eliminar el comentario.',
+      });
+      if (isAuthOrPermissionApiError(err)) {
+        setNeedsReconnect(true);
+      }
+    } finally {
+      setModeratingId(null);
+    }
+  }
+
+  return (
+    <div>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          marginBottom: 14,
+          flexWrap: 'wrap',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <MessageCircle size={18} style={{ color: '#4f46e5' }} />
+          <strong style={{ fontSize: '0.98rem', color: 'var(--ink)' }}>
+            Comentarios {pageName ? `· ${pageName}` : ''}
+          </strong>
+        </div>
+        <button
+          type="button"
+          className="btn secondary"
+          disabled={loading || loadingMore}
+          onClick={() => loadComments()}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px' }}
+        >
+          <RefreshCw size={14} />
+          Actualizar
+        </button>
+      </div>
+
+      {actionFeedback && (
+        <div
+          className={actionFeedback.type === 'success' ? 'success' : 'error'}
+          style={{ marginBottom: 12 }}
+        >
+          {actionFeedback.message}
+        </div>
+      )}
+
+      {needsReconnect && (
+        <div
+          style={{
+            padding: '12px 14px',
+            borderRadius: 10,
+            background: '#fef3c7',
+            border: '1px solid #fde68a',
+            color: '#92400e',
+            marginBottom: 12,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.88rem' }}>
+            <ShieldAlert size={16} />
+            <span>
+              Esta Page requiere renovar permisos o sesión con Meta para leer o responder
+              comentarios.
+            </span>
+          </div>
+          <Link href="/settings/facebook" className="btn secondary" style={{ padding: '6px 12px' }}>
+            Reconectar Facebook
+          </Link>
+        </div>
+      )}
+
+      {loading && (
+        <div style={{ padding: '24px 0', color: 'var(--muted)', fontSize: '0.92rem' }}>
+          Cargando comentarios…
+        </div>
+      )}
+
+      {!loading && error && (
+        <div
+          className="error"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => loadComments()}
+            style={{ padding: '6px 12px' }}
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      {!loading && !error && comments.length === 0 && (
+        <div
+          style={{
+            padding: '28px 16px',
+            textAlign: 'center',
+            borderRadius: 12,
+            border: '1px dashed var(--border, #e2e8f0)',
+            color: 'var(--muted)',
+            fontSize: '0.92rem',
+          }}
+        >
+          Esta publicación todavía no tiene comentarios
+        </div>
+      )}
+
+      {!loading && comments.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {comments.map((comment) => {
+            const draft = replyDrafts[comment.id] ?? '';
+            const isSending = sendingReplyId === comment.id;
+            const isModerating = moderatingId === comment.id;
+            const replyLabel = `Responder como ${pageName || 'la Page'}`;
+
+            return (
+              <div
+                key={comment.id}
+                style={{
+                  padding: 14,
+                  borderRadius: 12,
+                  border: '1px solid var(--border, #e2e8f0)',
+                  background: comment.isHidden ? '#f8fafc' : '#ffffff',
+                  opacity: comment.isHidden ? 0.85 : 1,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    marginBottom: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    {comment.author.pictureUrl ? (
+                      <img
+                        src={comment.author.pictureUrl}
+                        alt={comment.author.name}
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: '50%',
+                          objectFit: 'cover',
+                        }}
+                      />
+                    ) : (
+                      <span
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: '50%',
+                          background: '#e0e7ff',
+                          color: '#3730a3',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontWeight: 700,
+                          fontSize: 13,
+                        }}
+                      >
+                        {comment.author.name.slice(0, 1).toUpperCase()}
+                      </span>
+                    )}
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <strong style={{ fontSize: '0.9rem', color: 'var(--ink)' }}>
+                          {comment.author.name}
+                        </strong>
+                        {comment.isHidden && (
+                          <span
+                            className="badge"
+                            style={{
+                              fontSize: '0.72rem',
+                              background: '#f1f5f9',
+                              color: '#475569',
+                            }}
+                          >
+                            Oculto
+                          </span>
+                        )}
+                      </div>
+                      <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                        {formatRelativeDate(comment.createdTime)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      title={comment.isHidden ? 'Mostrar comentario' : 'Ocultar comentario'}
+                      disabled={isModerating}
+                      onClick={() => handleToggleHidden(comment)}
+                      style={{ padding: '4px 8px', fontSize: '0.75rem' }}
+                    >
+                      {comment.isHidden ? <Eye size={13} /> : <EyeOff size={13} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      title="Eliminar comentario"
+                      disabled={isModerating}
+                      onClick={() => handleDelete(comment.id)}
+                      style={{ padding: '4px 8px', fontSize: '0.75rem', color: '#dc2626' }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
+
+                <p
+                  style={{
+                    margin: '0 0 10px',
+                    fontSize: '0.92rem',
+                    color: 'var(--ink)',
+                    whiteSpace: 'pre-wrap',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  {comment.message || '[Comentario sin texto]'}
+                </p>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 16,
+                    fontSize: '0.8rem',
+                    color: 'var(--muted)',
+                    marginBottom: 12,
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <Heart size={13} /> {comment.likeCount}
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <MessageCircle size={13} /> {comment.commentCount}{' '}
+                    {comment.commentCount === 1 ? 'respuesta' : 'respuestas'}
+                  </span>
+                </div>
+
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void handleReply(comment.id);
+                  }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+                >
+                  <textarea
+                    rows={2}
+                    maxLength={2000}
+                    value={draft}
+                    disabled={isSending}
+                    placeholder={`Escribe una respuesta para ${comment.author.name}…`}
+                    onChange={(event) =>
+                      setReplyDrafts((prev) => ({ ...prev, [comment.id]: event.target.value }))
+                    }
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: '1px solid var(--border, #cbd5e1)',
+                      fontSize: '0.88rem',
+                      resize: 'vertical',
+                    }}
+                  />
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+                      {draft.trim().length} / 2000
+                    </span>
+                    <button
+                      type="submit"
+                      className="btn"
+                      disabled={isSending || !draft.trim()}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '6px 14px',
+                        fontSize: '0.84rem',
+                      }}
+                    >
+                      <Send size={13} />
+                      {isSending ? 'Enviando…' : replyLabel}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            );
+          })}
+
+          {nextCursor && (
+            <div style={{ display: 'flex', justifyContent: 'center', marginTop: 4 }}>
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={loadingMore}
+                onClick={() => loadComments(nextCursor)}
+              >
+                {loadingMore ? 'Cargando más…' : 'Cargar más'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

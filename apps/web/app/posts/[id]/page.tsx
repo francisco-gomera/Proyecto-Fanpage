@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '../../../components/app-shell';
+import { CommentsPanel } from '../../../components/comments-panel';
 import { api } from '../../../lib/api';
 import { FacebookExternalLink } from '../../../components/facebook-external-link';
 
@@ -33,6 +34,7 @@ export default function Detail() {
   const [showRetryAllModal, setShowRetryAllModal] = useState(false);
   const [showIgnoreAllModal, setShowIgnoreAllModal] = useState(false);
   const [isBulkOperating, setIsBulkOperating] = useState(false);
+  const [activeCommentPostId, setActiveCommentPostId] = useState<string>('');
 
   async function load() {
     try {
@@ -1069,6 +1071,69 @@ export default function Detail() {
                       );
                     })}
                   </div>
+                </div>
+              );
+            })()}
+
+            {(() => {
+              const pagesList =
+                post.relatedPosts && post.relatedPosts.length > 0 ? post.relatedPosts : [post];
+              const publishedPages = pagesList.filter(
+                (rel: any) =>
+                  ['PUBLISHED', 'COMMENT_PENDING', 'COMPLETED', 'COMMENT_FAILED'].includes(
+                    rel.status,
+                  ) &&
+                  (rel.facebookPostId || rel.facebookObjectId) &&
+                  rel.facebookPage?.id,
+              );
+
+              if (publishedPages.length === 0) return null;
+
+              const activeEntry =
+                publishedPages.find((rel: any) => rel.id === activeCommentPostId) ??
+                publishedPages.find((rel: any) => rel.id === post.id) ??
+                publishedPages[0];
+              const providerPostId = activeEntry.facebookPostId ?? activeEntry.facebookObjectId;
+
+              return (
+                <div
+                  style={{
+                    marginTop: 28,
+                    paddingTop: 22,
+                    borderTop: '1px solid var(--border)',
+                  }}
+                >
+                  {publishedPages.length > 1 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        marginBottom: 16,
+                      }}
+                    >
+                      {publishedPages.map((rel: any) => {
+                        const isSelected = rel.id === activeEntry.id;
+                        return (
+                          <button
+                            key={rel.id}
+                            type="button"
+                            className={isSelected ? 'btn' : 'btn secondary'}
+                            onClick={() => setActiveCommentPostId(rel.id)}
+                            style={{ padding: '6px 12px', fontSize: '0.84rem' }}
+                          >
+                            {rel.facebookPage?.name || 'Facebook Page'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <CommentsPanel
+                    pageId={activeEntry.facebookPage.id}
+                    postId={providerPostId}
+                    pageName={activeEntry.facebookPage.name}
+                  />
                 </div>
               );
             })()}
