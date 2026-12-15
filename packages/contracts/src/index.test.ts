@@ -290,4 +290,23 @@ describe('contracts', () => {
       exceeded: false,
     });
   });
+
+  it('parses and formats Facebook Page post IDs consistently', async () => {
+    const { parseCompositeFacebookId, formatFacebookPagePostId } = await import('./index.js');
+
+    expect(parseCompositeFacebookId('1420558237818608_122113320399561795')).toEqual({
+      prefix: '1420558237818608',
+      objectId: '122113320399561795',
+    });
+    expect(parseCompositeFacebookId('122112824403563097')).toBeNull();
+    expect(parseCompositeFacebookId('fb_post_1')).toBeNull();
+
+    expect(formatFacebookPagePostId('1528313347029165', '122112824403563097')).toBe(
+      '1528313347029165_122112824403563097',
+    );
+    expect(
+      formatFacebookPagePostId('1528313347029165', '1528313347029165_122112824403563097'),
+    ).toBe('1528313347029165_122112824403563097');
+    expect(formatFacebookPagePostId('1528313347029165', null)).toBeNull();
+  });
 });

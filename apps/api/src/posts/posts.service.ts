@@ -10,6 +10,7 @@ import {
   resolvePreviewKey,
   postCalendarQuerySchema,
   postHistoryQuerySchema,
+  formatFacebookPagePostId,
   normalizeFacebookPermalink,
   reelsQuotaQuerySchema,
   validateReelVideoMetadata,
@@ -123,6 +124,7 @@ export class PostsService {
     facebookPage: {
       select: {
         id: true,
+        facebookPageId: true,
         name: true,
         pictureUrl: true,
         selectionStatus: true,
@@ -814,6 +816,7 @@ export class PostsService {
           facebookPage: {
             select: {
               id: true,
+              facebookPageId: true,
               name: true,
               pictureUrl: true,
               accessStatus: true,
@@ -841,6 +844,7 @@ export class PostsService {
           facebookPage: {
             select: {
               id: true,
+              facebookPageId: true,
               name: true,
               pictureUrl: true,
               accessStatus: true,
@@ -853,10 +857,16 @@ export class PostsService {
 
     const sanitizedPost = {
       ...post,
+      facebookPostId:
+        formatFacebookPagePostId(post.facebookPage?.facebookPageId, post.facebookPostId) ??
+        post.facebookPostId,
       facebookPermalink: normalizeFacebookPermalink(post.facebookPermalink),
     };
     const sanitizedRelated = relatedPosts.map((r) => ({
       ...r,
+      facebookPostId:
+        formatFacebookPagePostId(r.facebookPage?.facebookPageId, r.facebookPostId) ??
+        r.facebookPostId,
       facebookPermalink: normalizeFacebookPermalink(r.facebookPermalink),
     }));
 

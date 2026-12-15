@@ -350,4 +350,75 @@ describe('MetaGraphClient comments methods', () => {
     ).rejects.toMatchObject({ category: 'RATE_LIMIT' });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('preserva error.message, code y subcode en MetaApiError y clasifica code 368 sin reintentos', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: {
+            message:
+              'Limitamos la frecuencia con la que puedes publicar o comentar (access_token=secret123)',
+            code: 368,
+            error_subcode: 1390008,
+            fbtrace_id: 'trace_368',
+          },
+        }),
+        { status: 400 },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      new MetaGraphClient().replyToComment({
+        commentId: '122100715101571125_2047394693296501',
+        pageToken: 'page_tok',
+        message: 'Hola',
+      }),
+    ).rejects.toMatchObject({
+      category: 'RATE_LIMIT',
+      code: '368',
+      subcode: '1390008',
+      isTransient: false,
+      providerRequestId: 'trace_368',
+      providerMessage:
+        'Limitamos la frecuencia con la que puedes publicar o comentar (access_token=[REDACTED])',
+    });
+  });
+
+  it('resuelve videoId o postId sin prefijo al formato {pageId}_{postId}', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: '1539573381383830', post_id: '122113320399561795' }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              message: '(#12) singular statuses API is deprecated for versions v2.4 and higher',
+              code: 12,
+            },
+          }),
+          { status: 400 },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new MetaGraphClient();
+    const fromVideo = await client.resolveVideoOrObjectPostId({
+      objectId: '1539573381383830',
+      pageId: '1420558237818608',
+      pageToken: 'page_tok',
+    });
+    expect(fromVideo).toBe('1420558237818608_122113320399561795');
+
+    const fromUnprefixedPost = await client.resolveVideoOrObjectPostId({
+      objectId: '122112824403563097',
+      pageId: '1528313347029165',
+      pageToken: 'page_tok',
+    });
+    expect(fromUnprefixedPost).toBe('1528313347029165_122112824403563097');
+  });
 });

@@ -466,6 +466,7 @@ export type MetaApiError = {
   subcode?: string | undefined;
   isTransient: boolean;
   userMessage: string;
+  providerMessage?: string | undefined;
   providerRequestId?: string | undefined;
 };
 
@@ -564,6 +565,26 @@ export function classifyMetaError(params: {
     userMessage: params.message || 'Ocurrió un error inesperado al comunicarse con Meta.',
     providerRequestId: params.providerRequestId,
   };
+}
+
+export function parseCompositeFacebookId(id: string): { prefix: string; objectId: string } | null {
+  const match = /^(\d+)_(\d+)$/.exec(id.trim());
+  if (!match || !match[1] || !match[2]) return null;
+  return {
+    prefix: match[1],
+    objectId: match[2],
+  };
+}
+
+export function formatFacebookPagePostId(
+  facebookPageId: string | null | undefined,
+  rawPostId: string | null | undefined,
+): string | null {
+  const postId = rawPostId?.trim();
+  if (!postId) return null;
+  if (postId.includes('_')) return postId;
+  const pageId = facebookPageId?.trim();
+  return pageId ? `${pageId}_${postId}` : postId;
 }
 
 export function normalizeFacebookPermalink(raw: string | null | undefined): string | null {

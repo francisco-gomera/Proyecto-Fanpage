@@ -33,6 +33,7 @@ import type { PublishMediaJobV1 } from '@fanpage/contracts';
 import {
   outboxKeys,
   nextMetaCheckDelayMs,
+  formatFacebookPagePostId,
   normalizeFacebookPermalink,
   validateReelVideoMetadata,
   REEL_DAILY_QUOTA,
@@ -63,14 +64,28 @@ export class Processors {
     objectId: string,
     token: string,
     isAiGenerated = false,
+    facebookPageId?: string,
+    mediaType?: string,
   ) {
     try {
-      if (isAiGenerated && typeof this.publisher.getReelIdentifiers === 'function') {
-        const identifiers = await this.publisher.getReelIdentifiers({ videoId: objectId, token });
+      const identifierMethod = isAiGenerated
+        ? this.publisher.getReelIdentifiers?.bind(this.publisher)
+        : mediaType === 'VIDEO'
+          ? this.publisher.getVideoIdentifiers?.bind(this.publisher)
+          : undefined;
+
+      if (identifierMethod) {
+        const identifiers = await identifierMethod({
+          videoId: objectId,
+          pageId: facebookPageId,
+          token,
+        });
         const normalized = normalizeFacebookPermalink(identifiers.permalink);
+        const normalizedPostId =
+          formatFacebookPagePostId(facebookPageId, identifiers.postId) ?? identifiers.postId;
         const data: { facebookPermalink?: string; facebookPostId?: string } = {};
         if (normalized) data.facebookPermalink = normalized;
-        if (identifiers.postId) data.facebookPostId = identifiers.postId;
+        if (normalizedPostId) data.facebookPostId = normalizedPostId;
         if (Object.keys(data).length > 0) {
           await this.db.scheduledPost.updateMany({
             where: { id: postId },
@@ -511,7 +526,14 @@ export class Processors {
         ]);
 
         const permalinkObjectId = result.postId ?? result.objectId;
-        await this.persistFacebookPermalink(post.id, permalinkObjectId, token, isAiGenerated);
+        await this.persistFacebookPermalink(
+          post.id,
+          permalinkObjectId,
+          token,
+          isAiGenerated,
+          post.facebookPage.facebookPageId,
+          post.mediaAsset.type,
+        );
         await this.afterPublished(post.id, post.revision, post.firstComment);
       }
     } catch (error) {
@@ -615,12 +637,14 @@ export class Processors {
 
       if (reconciled && 'objectId' in reconciled) {
         const now = new Date();
-        const permalinkObjectId = reconciled.postId ?? reconciled.objectId;
+        const permalinkObjectId = reconciled.objectId;
         await this.persistFacebookPermalink(
           post.id,
           permalinkObjectId,
           token,
           Boolean((post as any).isAiGenerated),
+          post.facebookPage.facebookPageId,
+          post.mediaAsset.type,
         );
 
         if (reconciled.processingRequired) {
@@ -844,9 +868,11 @@ export class Processors {
       ]);
       await this.persistFacebookPermalink(
         post.id,
-        post.facebookPostId ?? post.facebookObjectId,
+        post.facebookObjectId,
         token,
         Boolean((post as any).isAiGenerated),
+        post.facebookPage.facebookPageId,
+        post.mediaAsset?.type,
       );
       await this.afterPublished(post.id, post.revision, post.firstComment);
     } catch (error) {
@@ -911,9 +937,11 @@ export class Processors {
       if (!post.facebookPermalink) {
         await this.persistFacebookPermalink(
           post.id,
-          post.facebookPostId ?? post.facebookObjectId,
+          post.facebookObjectId,
           token,
           Boolean((post as any).isAiGenerated),
+          post.facebookPage.facebookPageId,
+          post.mediaAsset?.type,
         );
       }
 

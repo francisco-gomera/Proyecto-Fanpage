@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { FacebookCommentDto, PostCommentsPageDto } from '@fanpage/contracts';
 import {
@@ -461,9 +461,17 @@ export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) 
     message: string;
   } | null>(null);
 
+  const abortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
+
   const loadComments = useCallback(
     async (cursor?: string) => {
       if (!pageId || !postId) return;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const reqId = ++requestSeqRef.current;
+
       if (cursor) {
         setLoadingMore(true);
       } else {
@@ -476,17 +484,30 @@ export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) 
         const params = new URLSearchParams({ pageId, postId });
         if (cursor) params.set('after', cursor);
 
-        const res = await api<PostCommentsPageDto>(`/comments?${params.toString()}`);
+        const res = await api<PostCommentsPageDto>(`/comments?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (reqId !== requestSeqRef.current || controller.signal.aborted) return;
+
         setComments((prev) => (cursor ? [...prev, ...res.data] : res.data));
         setNextCursor(res.nextCursor);
         setError(null);
         setNeedsReconnect(false);
       } catch (err) {
+        if (
+          controller.signal.aborted ||
+          reqId !== requestSeqRef.current ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          return;
+        }
         setError(err instanceof Error ? err.message : 'No se pudieron cargar los comentarios.');
         setNeedsReconnect(isAuthOrPermissionApiError(err));
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (reqId === requestSeqRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     [pageId, postId],
@@ -495,8 +516,14 @@ export function CommentsPanel({ pageId, postId, pageName }: CommentsPanelProps) 
   useEffect(() => {
     setComments([]);
     setNextCursor(null);
+    setError(null);
+    setNeedsReconnect(false);
     setActionFeedback(null);
     void loadComments();
+    return () => {
+      abortRef.current?.abort();
+      requestSeqRef.current += 1;
+    };
   }, [loadComments]);
 
   async function handleReply(commentId: string) {

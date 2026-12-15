@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import type {
   CommentPagePostDto,
@@ -19,14 +19,25 @@ export default function CommentsPage() {
   const [pagesError, setPagesError] = useState<string | null>(null);
 
   const [selectedPageId, setSelectedPageId] = useState<string>('');
-  const [posts, setPosts] = useState<CommentPagePostDto[]>([]);
-  const [postsNextCursor, setPostsNextCursor] = useState<string | null>(null);
+  const [postsState, setPostsState] = useState<{
+    pageId: string;
+    items: CommentPagePostDto[];
+    nextCursor: string | null;
+  }>({ pageId: '', items: [], nextCursor: null });
   const [postsLoading, setPostsLoading] = useState(false);
   const [postsLoadingMore, setPostsLoadingMore] = useState(false);
   const [postsError, setPostsError] = useState<string | null>(null);
   const [postsNeedsReconnect, setPostsNeedsReconnect] = useState(false);
 
   const [selectedPostId, setSelectedPostId] = useState<string>('');
+  const postsRequestSeqRef = useRef(0);
+  const postsAbortRef = useRef<AbortController | null>(null);
+
+  const posts = useMemo(
+    () => (postsState.pageId === selectedPageId ? postsState.items : []),
+    [postsState, selectedPageId],
+  );
+  const postsNextCursor = postsState.pageId === selectedPageId ? postsState.nextCursor : null;
 
   const selectedPage = useMemo(
     () => pages.find((page) => page.id === selectedPageId) ?? null,
@@ -66,6 +77,11 @@ export default function CommentsPage() {
 
   const loadPosts = useCallback(async (pageId: string, cursor?: string) => {
     if (!pageId) return;
+    postsAbortRef.current?.abort();
+    const controller = new AbortController();
+    postsAbortRef.current = controller;
+    const reqId = ++postsRequestSeqRef.current;
+
     if (cursor) {
       setPostsLoadingMore(true);
     } else {
@@ -78,9 +94,16 @@ export default function CommentsPage() {
       const params = new URLSearchParams({ pageId });
       if (cursor) params.set('after', cursor);
 
-      const res = await api<CommentPostsPageDto>(`/comments/posts?${params.toString()}`);
-      setPosts((prev) => (cursor ? [...prev, ...res.data] : res.data));
-      setPostsNextCursor(res.nextCursor);
+      const res = await api<CommentPostsPageDto>(`/comments/posts?${params.toString()}`, {
+        signal: controller.signal,
+      });
+      if (reqId !== postsRequestSeqRef.current || controller.signal.aborted) return;
+
+      setPostsState((prev) => ({
+        pageId,
+        items: cursor && prev.pageId === pageId ? [...prev.items, ...res.data] : res.data,
+        nextCursor: res.nextCursor,
+      }));
       if (!cursor) {
         setSelectedPostId((current) => {
           if (current && res.data.some((p) => p.id === current)) return current;
@@ -88,26 +111,37 @@ export default function CommentsPage() {
         });
       }
     } catch (err) {
+      if (
+        controller.signal.aborted ||
+        reqId !== postsRequestSeqRef.current ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        return;
+      }
       setPostsError(
         err instanceof Error ? err.message : 'No se pudieron cargar las publicaciones.',
       );
       setPostsNeedsReconnect(isAuthOrPermissionApiError(err));
     } finally {
-      setPostsLoading(false);
-      setPostsLoadingMore(false);
+      if (reqId === postsRequestSeqRef.current) {
+        setPostsLoading(false);
+        setPostsLoadingMore(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    postsAbortRef.current?.abort();
+    postsRequestSeqRef.current += 1;
+    setSelectedPostId('');
+    setPostsError(null);
+    setPostsNeedsReconnect(false);
+
     if (!selectedPageId) {
-      setPosts([]);
-      setSelectedPostId('');
-      setPostsNextCursor(null);
+      setPostsState({ pageId: '', items: [], nextCursor: null });
       return;
     }
-    setPosts([]);
-    setSelectedPostId('');
-    setPostsNextCursor(null);
+    setPostsState({ pageId: selectedPageId, items: [], nextCursor: null });
     void loadPosts(selectedPageId);
   }, [selectedPageId, loadPosts]);
 
@@ -169,7 +203,10 @@ export default function CommentsPage() {
               <select
                 id="comments-page-select"
                 value={selectedPageId}
-                onChange={(event) => setSelectedPageId(event.target.value)}
+                onChange={(event) => {
+                  setSelectedPageId(event.target.value);
+                  setSelectedPostId('');
+                }}
               >
                 {pages.map((page) => (
                   <option key={page.id} value={page.id}>
@@ -377,6 +414,7 @@ export default function CommentsPage() {
                   </div>
 
                   <CommentsPanel
+                    key={`${selectedPage.id}:${selectedPost.id}`}
                     pageId={selectedPage.id}
                     postId={selectedPost.id}
                     pageName={selectedPage.name}

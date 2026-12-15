@@ -1,7 +1,11 @@
 import zlib from 'node:zlib';
 import { createHmac } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { classifyMetaError, normalizeFacebookPermalink } from '@fanpage/contracts';
+import {
+  classifyMetaError,
+  formatFacebookPagePostId,
+  normalizeFacebookPermalink,
+} from '@fanpage/contracts';
 import { getReelsGraphApiVersion } from '@fanpage/config';
 import { StructuredLogger } from '@fanpage/logger';
 
@@ -61,6 +65,12 @@ export interface FacebookPublisher {
   getReelUploadStatus?(input: { videoId: string; token: string }): Promise<ReelUploadSessionStatus>;
   getReelIdentifiers?(input: {
     videoId: string;
+    pageId?: string;
+    token: string;
+  }): Promise<{ permalink: string | null; postId?: string }>;
+  getVideoIdentifiers?(input: {
+    videoId: string;
+    pageId?: string;
     token: string;
   }): Promise<{ permalink: string | null; postId?: string }>;
   publishPageComment(input: {
@@ -340,7 +350,8 @@ export class MetaFacebookPublisher implements FacebookPublisher {
       'POST',
       { url: i.mediaUrl, message: i.message, published: 'true' },
     );
-    return { objectId: r.id, postId: r.post_id, processingRequired: false };
+    const normalizedPostId = formatFacebookPagePostId(i.pageId, r.post_id) ?? undefined;
+    return { objectId: r.id, postId: normalizedPostId, processingRequired: false };
   }
 
   async publishVideo(i: {
@@ -612,18 +623,21 @@ export class MetaFacebookPublisher implements FacebookPublisher {
     };
   }
 
-  async getReelIdentifiers(i: {
-    videoId: string;
-    token: string;
-  }): Promise<{ permalink: string | null; postId?: string }> {
+  private async fetchVideoOrReelIdentifiers(
+    base: string,
+    i: { videoId: string; pageId?: string; token: string },
+  ): Promise<{ permalink: string | null; postId?: string }> {
     try {
       const r = await this.callWithBase<{ permalink_url?: string; post_id?: string }>(
-        this.reelsBase,
+        base,
         `${i.videoId}?fields=permalink_url,post_id`,
         i.token,
       );
-      const postId =
+      const rawPostId =
         typeof r.post_id === 'string' && r.post_id.trim() ? r.post_id.trim() : undefined;
+      const postId = rawPostId
+        ? (formatFacebookPagePostId(i.pageId, rawPostId) ?? rawPostId)
+        : undefined;
       return {
         permalink: normalizeFacebookPermalink(r.permalink_url),
         ...(postId ? { postId } : {}),
@@ -632,6 +646,22 @@ export class MetaFacebookPublisher implements FacebookPublisher {
       const permalink = await this.getPermalink({ objectId: i.videoId, token: i.token });
       return { permalink };
     }
+  }
+
+  getReelIdentifiers(i: {
+    videoId: string;
+    pageId?: string;
+    token: string;
+  }): Promise<{ permalink: string | null; postId?: string }> {
+    return this.fetchVideoOrReelIdentifiers(this.reelsBase, i);
+  }
+
+  getVideoIdentifiers(i: {
+    videoId: string;
+    pageId?: string;
+    token: string;
+  }): Promise<{ permalink: string | null; postId?: string }> {
+    return this.fetchVideoOrReelIdentifiers(this.base, i);
   }
 
   async publishReel(i: PublishReelInput): Promise<PublishedObject> {

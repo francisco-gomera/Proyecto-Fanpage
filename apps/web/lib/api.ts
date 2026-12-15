@@ -4,6 +4,8 @@ export type ApiError = Error & {
   status?: number;
   code?: string;
   category?: string;
+  metaCode?: string;
+  metaSubcode?: string;
 };
 
 export function isAuthOrPermissionApiError(error: unknown): boolean {
@@ -31,6 +33,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     err.status = response.status;
     if (typeof body.code === 'string') err.code = body.code;
     if (typeof body.category === 'string') err.category = body.category;
+    if (typeof body.metaCode === 'string') err.metaCode = body.metaCode;
+    if (typeof body.metaSubcode === 'string') err.metaSubcode = body.metaSubcode;
     throw err;
   }
   return response.json();

@@ -2,11 +2,33 @@ import { logger } from '@fanpage/logger';
 import { Injectable } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
 import zlib from 'node:zlib';
-import type { CommentPagePostDto, FacebookCommentDto, MetaApiError } from '@fanpage/contracts';
+import {
+  formatFacebookPagePostId,
+  parseCompositeFacebookId,
+  type CommentPagePostDto,
+  type FacebookCommentDto,
+  type MetaApiError,
+} from '@fanpage/contracts';
 
 type GraphError = {
-  error?: { code?: number; error_subcode?: number; is_transient?: boolean; fbtrace_id?: string };
+  error?: {
+    message?: string;
+    type?: string;
+    code?: number;
+    error_subcode?: number;
+    is_transient?: boolean;
+    fbtrace_id?: string;
+  };
 };
+
+function sanitizeMetaErrorMessage(raw: string | undefined): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw
+    .replace(/(access_token|appsecret_proof)=[^&\s)"']+/gi, '$1=[REDACTED]')
+    .trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > 500 ? `${cleaned.slice(0, 497)}...` : cleaned;
+}
 
 const INSIGHTS_VIEWS_METRIC = process.env.META_INSIGHTS_VIEWS_METRIC || 'page_media_view';
 
@@ -167,7 +189,7 @@ export class MetaGraphClient {
           attempt < maxRetries &&
           error &&
           typeof error === 'object' &&
-          (error.isTransient || error.category === 'RATE_LIMIT' || error.category === 'TRANSIENT')
+          (error.isTransient === true || error.category === 'TRANSIENT')
         ) {
           attempt++;
           await new Promise((r) => setTimeout(r, Math.min(500 * Math.pow(2, attempt), 3000)));
@@ -181,7 +203,14 @@ export class MetaGraphClient {
     const auth = status === 401 || error?.code === 190;
     const permission =
       status === 403 || error?.code === 10 || error?.code === 200 || error?.code === 298;
-    const rate = status === 429 || error?.code === 4 || error?.code === 17;
+    const actionLimited = error?.code === 368;
+    const transientRate =
+      status === 429 ||
+      error?.code === 4 ||
+      error?.code === 17 ||
+      error?.code === 32 ||
+      error?.code === 613;
+    const rate = transientRate || actionLimited;
     return {
       category: auth
         ? 'AUTH'
@@ -195,15 +224,20 @@ export class MetaGraphClient {
                 ? 'VALIDATION'
                 : 'UNKNOWN',
       code: String(error?.code ?? status),
-      subcode: error?.error_subcode ? String(error.error_subcode) : undefined,
-      isTransient: Boolean(error?.is_transient || rate || status >= 500),
+      subcode: error?.error_subcode !== undefined ? String(error.error_subcode) : undefined,
+      isTransient: actionLimited
+        ? false
+        : Boolean(error?.is_transient || transientRate || status >= 500),
       userMessage: auth
         ? 'Reconecta Facebook para renovar el acceso.'
         : permission
           ? 'Esta Page ya no concede permiso para realizar esta acción.'
-          : rate
-            ? 'Meta limitó temporalmente las solicitudes; volveremos a intentarlo.'
-            : 'Meta rechazó la solicitud. Revisa el contenido y vuelve a intentarlo.',
+          : actionLimited
+            ? 'Meta limitó temporalmente esta acción para proteger contra spam. Vuelve a intentarlo más tarde.'
+            : transientRate
+              ? 'Meta limitó temporalmente las solicitudes; volveremos a intentarlo.'
+              : 'Meta rechazó la solicitud. Revisa el contenido y vuelve a intentarlo.',
+      providerMessage: sanitizeMetaErrorMessage(error?.message),
       providerRequestId: error?.fbtrace_id ?? requestId,
     };
   }
@@ -451,6 +485,64 @@ export class MetaGraphClient {
     }
 
     return result;
+  }
+
+  async resolveVideoOrObjectPostId(params: {
+    objectId: string;
+    pageId: string;
+    pageToken: string;
+  }): Promise<string | null> {
+    const cleanObjectId = params.objectId.trim();
+    if (!cleanObjectId) return null;
+
+    try {
+      const node = await this.request<{ id?: string; post_id?: string }>(
+        `${cleanObjectId}?fields=id,post_id`,
+        {
+          token: params.pageToken,
+          retries: 1,
+        },
+      );
+
+      if (typeof node.post_id === 'string' && node.post_id.trim()) {
+        const parsed = parseCompositeFacebookId(node.post_id);
+        if (parsed) {
+          return `${parsed.prefix}_${parsed.objectId}`;
+        }
+        return formatFacebookPagePostId(params.pageId, node.post_id);
+      }
+    } catch (error: any) {
+      if (error && typeof error === 'object' && error.code === '12') {
+        // Unprefixed Page story/post ID triggers (#12) singular statuses deprecation
+        return formatFacebookPagePostId(params.pageId, cleanObjectId);
+      }
+      throw error;
+    }
+
+    // Fallback: look up matching post in /{pageId}/published_posts via attachment target id
+    type PublishedPostNode = {
+      id: string;
+      attachments?: {
+        data?: Array<{
+          target?: { id?: string };
+        }>;
+      };
+    };
+    const posts = await this.request<{ data?: PublishedPostNode[] }>(
+      `${params.pageId}/published_posts?fields=id,attachments{target{id}}&limit=50`,
+      {
+        token: params.pageToken,
+        retries: 1,
+      },
+    );
+
+    const expectedComposite = `${params.pageId}_${cleanObjectId}`;
+    const match = (posts.data ?? []).find(
+      (item) =>
+        item.id === expectedComposite ||
+        item.attachments?.data?.some((att) => att.target?.id === cleanObjectId),
+    );
+    return match?.id ?? null;
   }
 
   async listPagePublishedPosts(params: {

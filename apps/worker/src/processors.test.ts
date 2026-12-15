@@ -584,4 +584,72 @@ describe('AI Reels publishing, quota deferral, session recovery, and comments (F
       }),
     );
   });
+
+  it('persists numeric facebookPostId prefixed with {facebookPageId}_ when checkVideo completes for Reels and traditional videos', async () => {
+    const reelSetup = setup('PROCESSING_MEDIA', 1, {
+      isAiGenerated: true,
+      facebookObjectId: '1539573381383830',
+      facebookPage: {
+        selectionStatus: 'SELECTED',
+        accessStatus: 'ACTIVE',
+        facebookPageId: '1420558237818608',
+        pageTokenCiphertext: 'cipher',
+        pageTokenIv: 'iv',
+        pageTokenAuthTag: 'tag',
+        encryptionKeyVersion: 1,
+      },
+      mediaAsset: { type: 'VIDEO', status: 'VALIDATED', storageKey: 'reel.mp4' },
+    });
+    (reelSetup.publisher as any).getVideoStatus = vi.fn().mockResolvedValue('READY');
+    (reelSetup.publisher as any).getReelIdentifiers = vi.fn().mockResolvedValue({
+      permalink: 'https://www.facebook.com/reel/1539573381383830/',
+      postId: '122113320399561795',
+    });
+
+    await reelSetup.worker.checkVideo({
+      data: { version: 1, postId: 'p1', revision: 1, round: 1 },
+    } as any);
+
+    expect(reelSetup.db.scheduledPost.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'p1' },
+        data: expect.objectContaining({
+          facebookPostId: '1420558237818608_122113320399561795',
+        }),
+      }),
+    );
+
+    const tradSetup = setup('PROCESSING_MEDIA', 1, {
+      isAiGenerated: false,
+      facebookObjectId: '1447996107436601',
+      facebookPage: {
+        selectionStatus: 'SELECTED',
+        accessStatus: 'ACTIVE',
+        facebookPageId: '1295402930325989',
+        pageTokenCiphertext: 'cipher',
+        pageTokenIv: 'iv',
+        pageTokenAuthTag: 'tag',
+        encryptionKeyVersion: 1,
+      },
+      mediaAsset: { type: 'VIDEO', status: 'VALIDATED', storageKey: 'vid.mp4' },
+    });
+    (tradSetup.publisher as any).getVideoStatus = vi.fn().mockResolvedValue('READY');
+    (tradSetup.publisher as any).getVideoIdentifiers = vi.fn().mockResolvedValue({
+      permalink: 'https://www.facebook.com/reel/1447996107436601/',
+      postId: '122199887766554433',
+    });
+
+    await tradSetup.worker.checkVideo({
+      data: { version: 1, postId: 'p1', revision: 1, round: 1 },
+    } as any);
+
+    expect(tradSetup.db.scheduledPost.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'p1' },
+        data: expect.objectContaining({
+          facebookPostId: '1295402930325989_122199887766554433',
+        }),
+      }),
+    );
+  });
 });

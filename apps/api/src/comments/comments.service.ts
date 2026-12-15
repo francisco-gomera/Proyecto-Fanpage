@@ -13,6 +13,8 @@ import {
   commentPostsQuerySchema,
   commentsQuerySchema,
   deleteCommentQuerySchema,
+  formatFacebookPagePostId,
+  parseCompositeFacebookId,
   replyToCommentSchema,
   setCommentHiddenSchema,
   type CommentPostsPageDto,
@@ -109,8 +111,17 @@ export class CommentsService {
       commentId: ids.commentId,
       category,
       code: metaError?.code,
+      error_subcode: metaError?.subcode,
+      metaMessage: metaError?.providerMessage,
+      providerRequestId: metaError?.providerRequestId,
       result: 'error',
     });
+
+    const diagnostics = {
+      ...(metaError?.code ? { metaCode: metaError.code } : {}),
+      ...(metaError?.subcode ? { metaSubcode: metaError.subcode } : {}),
+      ...(metaError?.providerRequestId ? { providerRequestId: metaError.providerRequestId } : {}),
+    };
 
     switch (category) {
       case 'AUTH':
@@ -118,12 +129,14 @@ export class CommentsService {
           code: 'META_AUTH_REQUIRED',
           message: userMessage,
           category,
+          ...diagnostics,
         });
       case 'PERMISSION':
         throw new ForbiddenException({
           code: 'META_PERMISSION_REQUIRED',
           message: userMessage,
           category,
+          ...diagnostics,
         });
       case 'RATE_LIMIT':
         throw new HttpException(
@@ -131,6 +144,7 @@ export class CommentsService {
             code: 'META_RATE_LIMITED',
             message: userMessage,
             category,
+            ...diagnostics,
           },
           HttpStatus.TOO_MANY_REQUESTS,
         );
@@ -139,12 +153,14 @@ export class CommentsService {
           code: 'META_VALIDATION_ERROR',
           message: userMessage,
           category,
+          ...diagnostics,
         });
       default:
         throw new BadGatewayException({
           code: 'META_UPSTREAM_ERROR',
           message: userMessage,
           category,
+          ...diagnostics,
         });
     }
   }
@@ -174,13 +190,86 @@ export class CommentsService {
     }
   }
 
+  private assertCompositePostMatchesPage(
+    postId: string,
+    page: { id: string; facebookPageId: string },
+  ) {
+    const parsed = parseCompositeFacebookId(postId);
+    if (parsed && parsed.prefix !== page.facebookPageId) {
+      log.warn('comments_post_page_mismatch', {
+        endpoint: 'GET /v1/comments',
+        pageId: page.id,
+        facebookPageId: page.facebookPageId,
+        postId,
+        result: 'error',
+      });
+      throw new BadRequestException({
+        code: 'POST_PAGE_MISMATCH',
+        message: 'La publicación seleccionada no pertenece a esta Facebook Page.',
+      });
+    }
+  }
+
+  private async resolveTargetPostId(
+    workspaceId: string,
+    page: { id: string; facebookPageId: string },
+    pageToken: string,
+    rawPostId: string,
+  ): Promise<string> {
+    const cleanPostId = rawPostId.trim();
+    const parsed = parseCompositeFacebookId(cleanPostId);
+    if (parsed) {
+      this.assertCompositePostMatchesPage(cleanPostId, page);
+      return cleanPostId;
+    }
+
+    if (!/^\d+$/.test(cleanPostId)) {
+      return cleanPostId;
+    }
+
+    const scheduled = await this.prisma.scheduledPost?.findFirst?.({
+      where: {
+        workspaceId,
+        facebookPageId: page.id,
+        OR: [{ facebookPostId: cleanPostId }, { facebookObjectId: cleanPostId }],
+      },
+      select: { id: true, facebookObjectId: true, facebookPostId: true },
+    });
+
+    if (scheduled?.facebookPostId) {
+      const normalized =
+        formatFacebookPagePostId(page.facebookPageId, scheduled.facebookPostId) ?? cleanPostId;
+      this.assertCompositePostMatchesPage(normalized, page);
+      return normalized;
+    }
+
+    if (typeof this.meta.resolveVideoOrObjectPostId === 'function') {
+      const resolved = await this.meta.resolveVideoOrObjectPostId({
+        objectId: cleanPostId,
+        pageId: page.facebookPageId,
+        pageToken,
+      });
+      if (resolved) {
+        this.assertCompositePostMatchesPage(resolved, page);
+        return resolved;
+      }
+    }
+
+    return cleanPostId;
+  }
+
   async listComments(workspaceId: string, rawQuery: unknown): Promise<PostCommentsPageDto> {
     const query = this.parseOrThrow(commentsQuerySchema.safeParse(rawQuery ?? {}));
     const { page, pageToken } = await this.resolveOwnedPageToken(workspaceId, query.pageId);
 
+    this.assertCompositePostMatchesPage(query.postId, page);
+
+    let targetPostId = query.postId.trim();
     try {
+      targetPostId = await this.resolveTargetPostId(workspaceId, page, pageToken, targetPostId);
+
       const result = await this.meta.listPostComments({
-        postId: query.postId,
+        postId: targetPostId,
         pageToken,
         after: query.after,
         limit: query.limit,
@@ -189,7 +278,7 @@ export class CommentsService {
       log.info('comments_listed', {
         endpoint: 'GET /v1/comments',
         pageId: page.id,
-        postId: query.postId,
+        postId: targetPostId,
         count: result.data.length,
         result: 'ok',
       });
@@ -198,7 +287,7 @@ export class CommentsService {
     } catch (error) {
       this.mapGraphError(error, 'GET /v1/comments', {
         pageId: page.id,
-        postId: query.postId,
+        postId: targetPostId,
       });
     }
   }

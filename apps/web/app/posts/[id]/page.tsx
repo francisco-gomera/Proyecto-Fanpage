@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
+import { formatFacebookPagePostId } from '@fanpage/contracts';
 import { AppShell } from '../../../components/app-shell';
 import { CommentsPanel } from '../../../components/comments-panel';
 import { api } from '../../../lib/api';
@@ -1093,7 +1094,11 @@ export default function Detail() {
                 publishedPages.find((rel: any) => rel.id === activeCommentPostId) ??
                 publishedPages.find((rel: any) => rel.id === post.id) ??
                 publishedPages[0];
-              const providerPostId = activeEntry.facebookPostId ?? activeEntry.facebookObjectId;
+              const providerPostId =
+                formatFacebookPagePostId(
+                  activeEntry.facebookPage?.facebookPageId,
+                  activeEntry.facebookPostId,
+                ) ?? activeEntry.facebookObjectId;
 
               return (
                 <div
@@ -1130,6 +1135,7 @@ export default function Detail() {
                   )}
 
                   <CommentsPanel
+                    key={`${activeEntry.facebookPage.id}:${providerPostId}`}
                     pageId={activeEntry.facebookPage.id}
                     postId={providerPostId}
                     pageName={activeEntry.facebookPage.name}

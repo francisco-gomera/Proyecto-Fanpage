@@ -527,4 +527,53 @@ describe('publisher contract & retry budget', () => {
       processingRequired: false,
     });
   });
+
+  it('normalizes numeric post_id with {pageId}_ in getReelIdentifiers and getVideoIdentifiers', async () => {
+    vi.stubEnv('META_APP_SECRET', 'synthetic-secret');
+    vi.stubEnv('META_GRAPH_API_VERSION', 'v26.0');
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              permalink_url: '/reel/1539573381383830/',
+              post_id: '122113320399561795',
+            }),
+            { status: 200 },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              permalink_url: 'https://www.facebook.com/reel/1447996107436601/',
+              post_id: '1295402930325989_99887766',
+            }),
+            { status: 200 },
+          ),
+        ),
+    );
+
+    const publisher = new MetaFacebookPublisher();
+    const reelIds = await publisher.getReelIdentifiers({
+      videoId: '1539573381383830',
+      pageId: '1420558237818608',
+      token: 'tok',
+    });
+    expect(reelIds).toEqual({
+      permalink: 'https://www.facebook.com/reel/1539573381383830/',
+      postId: '1420558237818608_122113320399561795',
+    });
+
+    const videoIds = await publisher.getVideoIdentifiers({
+      videoId: '1447996107436601',
+      pageId: '1295402930325989',
+      token: 'tok',
+    });
+    expect(videoIds).toEqual({
+      permalink: 'https://www.facebook.com/reel/1447996107436601/',
+      postId: '1295402930325989_99887766',
+    });
+  });
 });

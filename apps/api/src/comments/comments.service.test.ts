@@ -5,15 +5,19 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { StructuredLogger } from '@fanpage/logger';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommentsService } from './comments.service';
 
-function createSetup(overrides?: { page?: Record<string, any> | null }) {
+function createSetup(overrides?: {
+  page?: Record<string, any> | null;
+  scheduledPost?: Record<string, any> | null;
+}) {
   const page =
     overrides?.page === undefined
       ? {
           id: 'page_1',
-          facebookPageId: 'fb_page_1',
+          facebookPageId: '1528313347029165',
           name: 'Mi Fanpage',
           accessStatus: 'ACTIVE',
           pageTokenCiphertext: 'cipher',
@@ -27,11 +31,15 @@ function createSetup(overrides?: { page?: Record<string, any> | null }) {
     facebookPage: {
       findFirst: vi.fn().mockResolvedValue(page),
     },
+    scheduledPost: {
+      findFirst: vi.fn().mockResolvedValue(overrides?.scheduledPost ?? null),
+    },
   };
 
   const meta = {
     listPagePublishedPosts: vi.fn().mockResolvedValue({ data: [], nextCursor: null }),
     listPostComments: vi.fn().mockResolvedValue({ data: [], nextCursor: null }),
+    resolveVideoOrObjectPostId: vi.fn().mockResolvedValue(null),
     replyToComment: vi.fn().mockResolvedValue({ commentId: 'reply_99' }),
     setCommentHidden: vi.fn().mockResolvedValue({ success: true }),
     deleteComment: vi.fn().mockResolvedValue({ success: true }),
@@ -156,6 +164,132 @@ describe('CommentsService (API unit tests)', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(meta.replyToComment).not.toHaveBeenCalled();
+  });
+
+  it('rejects composite postId belonging to a different Page without calling Graph', async () => {
+    const { service, meta } = createSetup();
+
+    await expect(
+      service.listComments('ws_1', {
+        pageId: 'page_1',
+        postId: '1420558237818608_122113320399561795',
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: {
+        code: 'POST_PAGE_MISMATCH',
+        message: 'La publicación seleccionada no pertenece a esta Facebook Page.',
+      },
+    });
+
+    expect(meta.resolveVideoOrObjectPostId).not.toHaveBeenCalled();
+    expect(meta.listPostComments).not.toHaveBeenCalled();
+  });
+
+  it('resolves unprefixed video/post ID from ScheduledPost or Graph to {facebookPageId}_{postId}', async () => {
+    const { service: dbService, meta: dbMeta } = createSetup({
+      scheduledPost: {
+        id: 'sp_1',
+        facebookObjectId: '1447196027396260',
+        facebookPostId: '122112824403563097',
+      },
+    });
+
+    await dbService.listComments('ws_1', {
+      pageId: 'page_1',
+      postId: '122112824403563097',
+    });
+
+    expect(dbMeta.listPostComments).toHaveBeenCalledWith({
+      postId: '1528313347029165_122112824403563097',
+      pageToken: 'secret-page-token-123',
+      after: undefined,
+      limit: 25,
+    });
+    expect(dbMeta.resolveVideoOrObjectPostId).not.toHaveBeenCalled();
+
+    // When ScheduledPost has only video facebookObjectId (facebookPostId = null), resolves via Graph
+    const { service: graphService, meta: graphMeta } = createSetup({
+      scheduledPost: {
+        id: 'sp_2',
+        facebookObjectId: '1447996107436601',
+        facebookPostId: null,
+      },
+    });
+    graphMeta.resolveVideoOrObjectPostId.mockResolvedValueOnce(
+      '1528313347029165_122199999999999999',
+    );
+
+    await graphService.listComments('ws_1', {
+      pageId: 'page_1',
+      postId: '1447996107436601',
+    });
+
+    expect(graphMeta.resolveVideoOrObjectPostId).toHaveBeenCalledWith({
+      objectId: '1447996107436601',
+      pageId: '1528313347029165',
+      pageToken: 'secret-page-token-123',
+    });
+    expect(graphMeta.listPostComments).toHaveBeenCalledWith({
+      postId: '1528313347029165_122199999999999999',
+      pageToken: 'secret-page-token-123',
+      after: undefined,
+      limit: 25,
+    });
+  });
+
+  it('logs Meta code, error_subcode and metaMessage (without secrets) and returns metaCode/metaSubcode in API error response', async () => {
+    const { service, meta } = createSetup();
+    const warnSpy = vi.spyOn(StructuredLogger.prototype, 'warn');
+
+    meta.replyToComment.mockRejectedValueOnce({
+      category: 'RATE_LIMIT',
+      code: '368',
+      subcode: '1390008',
+      isTransient: false,
+      userMessage:
+        'Meta limitó temporalmente esta acción para proteger contra spam. Vuelve a intentarlo más tarde.',
+      providerMessage: 'Limitamos la frecuencia con la que puedes publicar o comentar.',
+      providerRequestId: 'fbtrace_368',
+    });
+
+    let caught: any;
+    try {
+      await service.reply('ws_1', '122100715101571125_2047394693296501', {
+        pageId: 'page_1',
+        message: 'Gracias por comentar',
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeDefined();
+    expect(caught.getStatus()).toBe(429);
+    expect(caught.getResponse()).toEqual({
+      code: 'META_RATE_LIMITED',
+      message:
+        'Meta limitó temporalmente esta acción para proteger contra spam. Vuelve a intentarlo más tarde.',
+      category: 'RATE_LIMIT',
+      metaCode: '368',
+      metaSubcode: '1390008',
+      providerRequestId: 'fbtrace_368',
+    });
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      'comments_graph_error',
+      expect.objectContaining({
+        endpoint: 'POST /v1/comments/:commentId/replies',
+        pageId: 'page_1',
+        commentId: '122100715101571125_2047394693296501',
+        code: '368',
+        error_subcode: '1390008',
+        metaMessage: 'Limitamos la frecuencia con la que puedes publicar o comentar.',
+      }),
+    );
+
+    const serializedWarn = JSON.stringify(warnSpy.mock.calls);
+    expect(serializedWarn).not.toContain('secret-page-token-123');
+    expect(serializedWarn).not.toContain('Gracias por comentar');
   });
 
   it('rejects requests for a Page that does not belong to the user workspace', async () => {
